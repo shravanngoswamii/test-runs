@@ -25,20 +25,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/DynamicPPL.jl
-          ref: e0c62ec0b22cc844e4ca605eda08321b606eb892
+          ref: e924cf288a1482fd994477ed1ea2cded8c129ae0
           path: base
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/DynamicPPL.jl
-          ref: e924cf288a1482fd994477ed1ea2cded8c129ae0
+          ref: 6071c08df04583f79387fd1cbb943797209f745d
           path: head
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia }}
       - uses: julia-actions/cache@v3
-      - name: Probe base and head with the same dependencies
+      - name: Check the follow-up commits with the same dependencies
         shell: bash
         run: |
           mkdir review-env
@@ -53,7 +53,7 @@ jobs:
               Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
             ' -- "$revision"
             cp review-env/Manifest.toml "$revision-manifest.toml"
-            julia --startup-file=no --depwarn=yes --project=review-env fixtures/dynamicppl-binding-invariants.jl "$revision" | tee "$revision.log"
+            julia --startup-file=no --depwarn=yes --project=review-env fixtures/dynamicppl-binding-replies.jl "$revision" | tee "$revision.log"
           done
       - uses: actions/upload-artifact@v6
         if: ${{ !cancelled() }}

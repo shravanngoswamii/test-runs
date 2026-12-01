@@ -1,16 +1,24 @@
 name: Constrained mode statistics
-run-name: Constrained mode statistics investigation
+run-name: Constrained mode statistics review
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        default: '1'
+        description: Julia version
+      full_suite:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
-  investigate:
+  review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 240
     env:
       JULIA_NUM_THREADS: '2'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -20,7 +28,7 @@ jobs:
           path: target
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1'
+          version: ${{ inputs.version }}
       - uses: julia-actions/cache@v3
       - name: Update test environment
         run: |
@@ -30,13 +38,54 @@ jobs:
             Pkg.update()
             Pkg.instantiate()
             Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
-      - name: Reproduce both examples
-        run: julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes scripts/constrained_mode_statistics.jl 2>&1 | tee investigation.log
+      - name: Compare base behaviour
+        run: julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes scripts/constrained_mode_checks.jl 2>&1 | tee base.log
+      - name: Check new regressions on base
+        run: |
+          git -C target apply --include='test/*' ../constrained-mode-statistics.patch
+          julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes scripts/constrained_mode_regressions.jl 2>&1 | tee regressions-base.log
+      - name: Apply fix
+        run: git -C target apply --exclude='test/*' ../constrained-mode-statistics.patch
+      - name: Check new regressions on head
+        env:
+          EXPECT_FIX: 'true'
+        run: julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes scripts/constrained_mode_regressions.jl 2>&1 | tee regressions-head.log
+      - name: Compare head behaviour
+        env:
+          EXPECT_FIX: 'true'
+        run: julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes scripts/constrained_mode_checks.jl 2>&1 | tee head.log
+      - name: Check formatting with CI version
+        run: |
+          cp target/src/optimisation/stats.jl stats-before.jl
+          cp target/test/optimisation/Optimisation.jl tests-before.jl
+          julia --color=yes -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            @assert pkgversion(JuliaFormatter) == v"1.0.62"
+            format(["target/src/optimisation/stats.jl", "target/test/optimisation/Optimisation.jl"])'
+          diff -u stats-before.jl target/src/optimisation/stats.jl
+          diff -u tests-before.jl target/test/optimisation/Optimisation.jl
+      - name: Run optimization tests
+        if: ${{ !inputs.full_suite && success() }}
+        run: julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes target/test/runtests.jl optimisation/Optimisation.jl 2>&1 | tee optimization.log
+      - name: Run full suite sequentially
+        if: ${{ inputs.full_suite && success() }}
+        run: |
+          failed=0
+          for testfile in mcmc/gibbs.jl mcmc/Inference.jl ad.jl; do
+            julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes target/test/runtests.jl "$testfile" 2>&1 | tee "${testfile//\//-}.log" || failed=1
+          done
+          julia --project=target/test --depwarn=yes --check-bounds=yes --color=yes target/test/runtests.jl --skip mcmc/gibbs.jl mcmc/Inference.jl ad.jl 2>&1 | tee everything-else.log || failed=1
+          exit "$failed"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: investigation
+          name: review-${{ inputs.version }}
           path: |
             *.log
+            *-values.toml
+            target/src/optimisation/stats.jl
+            target/test/optimisation/Optimisation.jl
             target/test/Project.toml
             target/test/Manifest*.toml

@@ -16,7 +16,9 @@ start = findfirst("@model function counted_gaussian", source).start
 stop = findlast("\nend", source).start
 regression = source[start:prevind(source, stop)]
 regression_passed = try
-    include_string(Main, regression, "PR2922-regression.jl")
+    @testset "New regression on $phase" begin
+        include_string(Main, regression, "PR2922-regression.jl")
+    end
     true
 catch e
     e isa Test.TestSetException || rethrow()

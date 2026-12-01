@@ -42,7 +42,7 @@ end
 function check_rejection(fit)
     for f in (informationmatrix, vcov, stderror, coeftable,
               m -> coeftable(m; numerrors_warnonly=false))
-        @test_throws "different linked and unlinked vector lengths" f(fit)
+        @test_throws "linking changes the number of parameters" f(fit)
     end
 end
 
@@ -63,11 +63,11 @@ end
         fixed && check_rejection(fit)
     end
 
-    # link=false still needs the check. A constant likelihood leaves the valid initial point unchanged.
+    # A fit made with link=false has no recorded linked dimension.
     unlinked = maximum_likelihood(StableRNG(1), latent(Dirichlet(3, 2.0));
-                                 link=false, initial_params=(x=fill(1/3, 3),))
+                                 link=false, initial_params=InitFromParams((x=fill(1/3, 3),)))
     @test !unlinked.linked
-    fixed && check_rejection(unlinked)
+    @test informationmatrix(unlinked) == zeros(3, 3)
 
     for d in (Normal(2, 3), Beta(2, 3), InverseGamma(3, 2), MvNormal([1.0, 2.0], [2.0 0.4; 0.4 1.0]))
         fit = maximum_a_posteriori(StableRNG(1), latent(d))

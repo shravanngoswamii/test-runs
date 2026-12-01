@@ -11,6 +11,9 @@ on:
         default: false
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   review:
     runs-on: ubuntu-24.04

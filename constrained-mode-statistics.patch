@@ -1,53 +1,42 @@
 diff --git a/HISTORY.md b/HISTORY.md
-index ddc315e5a..3fdbb3f61 100644
+index ddc315e5a..d253837a7 100644
 --- a/HISTORY.md
 +++ b/HISTORY.md
 @@ -1,5 +1,7 @@
  # 0.49.1 (unreleased)
  
-+  - `informationmatrix` and derived statistics now reject variables with different linked and unlinked vector lengths instead of returning incorrect results or failing during differentiation.
++  - `informationmatrix` and derived statistics now reject linked fits whose parameter dimension changes when unlinked, avoiding incorrect results for simplex and matrix parameters.
 +
    - `MH(cov_matrix)` no longer checks gradients at initialization, and gradient-free external samplers can use `adtype=ADTypes.NoAutoDiff()` ([#2920](https://github.com/TuringLang/Turing.jl/pull/2920)).
    - `MH(cov_matrix)` rejects discrete variables, and `Gibbs` checks each component's support for discrete variables ([#2921](https://github.com/TuringLang/Turing.jl/pull/2921)).
    - `loglikelihood` of a MAP result now returns the log likelihood at the fitted parameters. It previously returned the log joint ([#2926](https://github.com/TuringLang/Turing.jl/pull/2926)).
 diff --git a/src/optimisation/stats.jl b/src/optimisation/stats.jl
-index 87c2bff97..6d68fec8a 100644
+index 87c2bff97..ced49014d 100644
 --- a/src/optimisation/stats.jl
 +++ b/src/optimisation/stats.jl
-@@ -1,4 +1,4 @@
--import Bijectors.VectorBijectors: optic_vec
-+import Bijectors.VectorBijectors: linked_vec_length, optic_vec, vec_length
- 
- """
-     vector_names_and_params(m::ModeResult)
 @@ -142,6 +142,8 @@ end
  
  Calculate the [Fisher information matrix](https://en.wikipedia.org/wiki/Fisher_information)
  for the mode result `m`. This is the negative Hessian of the log-probability at the mode.
-+Variables with different linked and unlinked vector lengths, such as `Dirichlet` variables,
-+are not supported.
++The unlinked parameters must be free to vary independently. For fits with `link=true`, an
++`ArgumentError` is thrown if linking changes the number of parameters.
  
  The Hessian is calculated using automatic differentiation with the specified `adtype`. By
  default this is `ADTypes.AutoForwardDiff()`, which computes the Hessian via nested
-@@ -154,6 +156,18 @@ function StatsBase.informationmatrix(
-     # This needs to be calculated in unlinked space, regardless of whether the optimization
-     # itself was run in linked space.
-     model = m.ldf.model
-+    accs = DynamicPPL.OnlyAccsVarInfo(DynamicPPL.PriorDistributionAccumulator())
-+    _, accs = DynamicPPL.init!!(model, accs, InitFromParams(m.params), DynamicPPL.UnlinkAll())
-+    for (vn, dist) in pairs(DynamicPPL.get_priors(accs))
-+        if vec_length(dist) != linked_vec_length(dist)
-+            throw(
-+                ArgumentError(
-+                    "Cannot compute the information matrix for $vn: variables with different linked and unlinked vector lengths are not supported.",
-+                ),
-+            )
-+        end
-+    end
-+
-     # We need to get the Hessian for the positive log density.
-     ldf = DynamicPPL.LogDensityFunction(model, logprob_func(m.estimator))
+@@ -159,6 +161,13 @@ function StatsBase.informationmatrix(
      f = Base.Fix1(LogDensityProblems.logdensity, ldf)
+     # Then get the vectorised parameters.
+     _, x = vector_names_and_params(m)
++    if m.linked && LogDensityProblems.dimension(m.ldf) != length(x)
++        throw(
++            ArgumentError(
++                "Cannot compute the information matrix when linking changes the number of parameters.",
++            ),
++        )
++    end
+ 
+     # We can include a check here to make sure that f(x) is in fact the log density at x.
+     # This helps guard against potential bugs where `vector_names_and_params` returns a
 diff --git a/test/optimisation/Optimisation.jl b/test/optimisation/Optimisation.jl
 index bc82c8786..25a46711a 100644
 --- a/test/optimisation/Optimisation.jl

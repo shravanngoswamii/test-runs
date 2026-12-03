@@ -1,0 +1,76 @@
+name: Check Turing with DynamicPPL prepare
+
+on:
+  push:
+    branches: [sg/turing-prepare-review]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/Turing.jl
+          ref: 2aaaabd469338e5a56d67e07721cda02d9b66755
+          path: target
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: e0c62ec0b22cc844e4ca605eda08321b606eb892
+          path: dynamicppl
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: d6cc80ad4dbcd30c164d5f9f3e418492f6b766af
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/AdvancedVI.jl
+          ref: 8f7d5c0763afe805b7105d61e98f9e47942a02b7
+          path: advancedvi
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: JuliaBayes/FlexiChains.jl
+          ref: e23d67855766df5cf20212d3ab3abac15fb1768b
+          path: flexichains
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.13.4'
+      - uses: julia-actions/cache@v3
+      - name: Set up the Turing 0.43 migration stack
+        shell: bash
+        run: |
+          git -C flexichains apply "$PWD/fixtures/turing-bindings/flexi.patch"
+          mkdir test-env
+          cp fixtures/turing-bindings/{Project,Manifest}.toml test-env/
+          julia --startup-file=no --project=test-env -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)' 2>&1 | tee setup.log
+      - name: Compare NUTS and log densities on the base and head
+        shell: bash
+        run: |
+          julia --startup-file=no --depwarn=yes --project=test-env fixtures/turing-bindings/prepare-smoke.jl base 2>&1 | tee base.log
+          cp -a head/src/. dynamicppl/src/
+          julia --startup-file=no --depwarn=yes --project=test-env fixtures/turing-bindings/prepare-smoke.jl head 2>&1 | tee head.log
+          diff -u <(rg '^(posterior|density) = ' base.log) <(rg '^(posterior|density) = ' head.log)
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: turing-prepare-comparison
+          path: |
+            *.log
+            test-env/Project.toml
+            test-env/Manifest.toml

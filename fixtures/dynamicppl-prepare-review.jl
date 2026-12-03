@@ -42,10 +42,8 @@ end
 
 @testset "Density for measured commute times" begin
     model = commute_model([26.0, 33.0, 30.0])
-    expected_grad = [
-        -(29.0 - 30.0) / 8.0^2 + sum((26.0, 33.0, 30.0) .- 29.0) / 3.0^2,
-        0.0,
-    ]
+    expected_location_grad = -(29.0 - 30.0) / 8.0^2 +
+        sum((26.0, 33.0, 30.0) .- 29.0) / 3.0^2
     for adtype in (AutoForwardDiff(), AutoMooncake())
         x = [29.0, log(3.0)]
         ldf = build(model, x, getlogjoint_internal, LinkAll(); adtype)
@@ -56,7 +54,7 @@ end
             sum(logpdf.(Normal(29.0, 3.0), [26.0, 33.0, 30.0]))
         val, retained = LDP.logdensity_and_gradient(ldf, x)
         @test val ≈ expected
-        @test retained[1] ≈ expected_grad[1]
+        @test retained[1] ≈ expected_location_grad
         @test retained[2] ≈ -(log(3.0) - 1.0) / 0.3^2 - 3 +
             sum(abs2, [26.0, 33.0, 30.0] .- 29.0) / 3.0^2
         snapshot = copy(retained)
@@ -121,4 +119,24 @@ report("OffsetVector value and gradient, same length") do
     x = OffsetArray([1.0], 0:0)
     return IS_HEAD ? AbstractPPL.value_and_gradient!!(ldf, x) :
         LDP.logdensity_and_gradient(ldf, x)
+end
+
+@model narrow_sensor() = offset ~ Normal(1f0, 1f-7)
+narrow = narrow_sensor()
+query = [1.0 + 5e-8]
+narrow_ldf = build(narrow, query, getlogjoint_internal, UnlinkAll(); adtype=AutoForwardDiff())
+report("Float32 model at a Float64 point") do
+    primal = IS_HEAD ? narrow_ldf(query) : LDP.logdensity(narrow_ldf, query)
+    val, grad = IS_HEAD ? AbstractPPL.value_and_gradient!!(narrow_ldf, query) :
+        LDP.logdensity_and_gradient(narrow_ldf, query)
+    return (primal, val, copy(grad), DynamicPPL.get_input_vector_type(narrow_ldf))
+end
+
+if IS_HEAD
+    x = OffsetArray([1.0], 0:0)
+    offset_ldf = AbstractPPL.prepare(sensor, x)
+    @test offset_ldf isa LogDensityFunction
+    report("evaluate at the OffsetVector used at prepare") do
+        return offset_ldf(x)
+    end
 end

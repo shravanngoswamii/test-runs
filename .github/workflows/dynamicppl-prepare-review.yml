@@ -14,9 +14,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia: ['1.10.8', '1.13.4']
+        include:
+          - julia: '1.10.8'
+            abstractppl: '0.15.3'
+          - julia: '1.13.4'
+            abstractppl: 'latest'
     env:
       JULIA_PKG_PRECOMPILE_AUTO: '0'
+      REVIEW_ABSTRACTPPL: ${{ matrix.abstractppl }}
       JULIA_NUM_PRECOMPILE_TASKS: '2'
     steps:
       - uses: actions/checkout@v7
@@ -48,6 +53,11 @@ jobs:
               revision = only(ARGS)
               Pkg.develop(PackageSpec(path=abspath(revision)); preserve=Pkg.PRESERVE_ALL)
               if revision == "base"
+                  pkg = ENV["REVIEW_ABSTRACTPPL"]
+                  if pkg != "latest"
+                      Pkg.add(PackageSpec(name="AbstractPPL", version=VersionNumber(pkg)))
+                      Pkg.pin("AbstractPPL")
+                  end
                   Pkg.add(["ADTypes", "AbstractPPL", "Distributions", "ForwardDiff", "LogDensityProblems", "Mooncake", "OffsetArrays"]; preserve=Pkg.PRESERVE_ALL)
               end
               Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)

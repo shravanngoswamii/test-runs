@@ -103,6 +103,14 @@ if with_args
     probe("direct element type") do
         condition(entries(Float32[1, 2]), @varname(x[1]) => 0.1)(Xoshiro(seed))
     end
+    probe("argument replacement through missing") do
+        m = decondition(entries([1.0, 2.0]), @varname(x[1]))
+        final = (; x=[10.0, 2.0])
+        direct = DynamicPPL.with_arguments(m, final)
+        intermediate = DynamicPPL.with_arguments(m, (; x=[missing, 2.0]))
+        indirect = DynamicPPL.with_arguments(intermediate, final)
+        (Tuple(keys(rand(Xoshiro(seed), direct))), Tuple(keys(rand(Xoshiro(seed), indirect))))
+    end
     probe("observed argument contents after evaluation") do
         caller = [2.0]
         m = condition(shift_bound([missing]); x=caller)
@@ -138,3 +146,24 @@ end
 end
 probe(() -> shadowed(2.0)(Xoshiro(seed)), "shadowed tilde")
 probe(() -> renamed(2.0)(Xoshiro(seed)), "renamed tilde")
+
+@model function matrix_child(child)
+    p = zeros(2, 2)
+    p[3] ~ to_submodel(child)
+    return p[3]
+end
+for (bind, remove, role) in ((condition, decondition, "condition"), (fix, unfix, "fix"))
+    m = nested(matrix_child(bind(leaf(missing); y=2.0)))
+    for (selector, form) in ((@varname(a.p[3].y), "linear"), (@varname(a.p[1, 2].y), "Cartesian"))
+        probe("nested $role removal with $form index") do
+            Tuple(keys(rand(Xoshiro(seed), remove(m, selector))))
+        end
+    end
+end
+
+struct MissingRecord
+    a::Missing
+end
+@model whole_record(x) = (x ~ product_distribution((a=Normal(),)); x)
+probe(() -> whole_record(MissingRecord(missing))(Xoshiro(seed)), "whole all-missing struct")
+probe(() -> whole_record((a=missing,))(Xoshiro(seed)), "whole all-missing named tuple")

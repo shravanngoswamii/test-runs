@@ -1,0 +1,62 @@
+name: Check website preview CI
+
+on:
+  push:
+    branches: [sg/website-preview-check]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/turinglang.github.io
+          ref: a7df33a97cd1e011c9a72c92ccda8e13bee0849b
+          persist-credentials: false
+          path: site
+
+      - name: Lint the proposed workflow
+        run: |
+          lint_dir=$(mktemp -d)
+          curl --fail --silent --show-error --location https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz --output "$lint_dir/actionlint.tar.gz"
+          tar -xzf "$lint_dir/actionlint.tar.gz" -C "$lint_dir" actionlint
+          cp fixtures/website-preview/workflow.yml site/.github/workflows/preview.yml
+          "$lint_dir/actionlint" site/.github/workflows/preview.yml
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+
+      - name: Render Quarto site
+        working-directory: site
+        run: quarto render
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: website-preview
+          path: site/_site/
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: website-preview
+          path: _site/
+
+      - name: Check the rendered site
+        run: |
+          test -s _site/index.html
+          test -s _site/news/index.html
+          test -s _site/news/index.xml
+          test -s _site/news/posts/2025-09-01-GSoC-Report-DoodleBUGS/index.html
+          test -s _site/site_libs/quarto-html/quarto.js

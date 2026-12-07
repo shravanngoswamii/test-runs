@@ -2,7 +2,7 @@ name: Review DynamicPPL model bindings
 
 on:
   push:
-    branches: [sg/dynamicppl-model-review]
+    branches: [sg/dynamicppl-bindings-rereview]
 
 permissions:
   contents: read
@@ -25,13 +25,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/DynamicPPL.jl
-          ref: e0c62ec0b22cc844e4ca605eda08321b606eb892
+          ref: 4e5e66e1704e9e947ecde8c694c447a837e569a4
           path: base
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/DynamicPPL.jl
-          ref: 670a6c0598168b179b5a314a35cfe3de6edda323
+          ref: b51bfad8f2fea52d129ebc66285da6d35e8eb6e4
           path: head
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
@@ -48,7 +48,7 @@ jobs:
               revision = only(ARGS)
               Pkg.develop(PackageSpec(path=abspath(revision)); preserve=Pkg.PRESERVE_ALL)
               if revision == "base"
-                  Pkg.add(["Distributions", "AbstractPPL", "ForwardDiff"]; preserve=Pkg.PRESERVE_ALL)
+                  Pkg.add(["Distributions", "AbstractPPL", "ForwardDiff", "ADTypes"]; preserve=Pkg.PRESERVE_ALL)
               end
               Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
             ' -- "$revision"

@@ -167,3 +167,37 @@ end
 @model whole_record(x) = (x ~ product_distribution((a=Normal(),)); x)
 probe(() -> whole_record(MissingRecord(missing))(Xoshiro(seed)), "whole all-missing struct")
 probe(() -> whole_record((a=missing,))(Xoshiro(seed)), "whole all-missing named tuple")
+
+using AbstractPPL: AbstractPPL
+using ADTypes: AutoForwardDiff
+
+@model function prepared_measurements(readings)
+    offset ~ Normal(0.0, 2.0)
+    signal ~ Normal(0.0, 3.0)
+    for i in eachindex(readings)
+        readings[i] ~ Normal(signal + offset, 1.0)
+    end
+end
+
+@testset "Preparing a conditioned model for gradient evaluation" begin
+    readings = [1.0, 2.0]
+    model = fix(prepared_measurements(readings); offset=0.5)
+    for observations in (readings, [1.0, 3.0])
+        if observations !== readings && !with_args
+            continue
+        end
+        fitted = observations === readings ? model :
+            condition(model, @varname(readings[2]) => observations[2])
+        ldf = AbstractPPL.prepare(fitted, [0.25]; adtype=AutoForwardDiff())
+        for signal in (0.25, -0.75, 0.25)
+            expected_val = logpdf(Normal(0.0, 3.0), signal) +
+                sum(y -> logpdf(Normal(signal + 0.5, 1.0), y), observations)
+            expected_grad = -signal / 9 + sum(y -> y - signal - 0.5, observations)
+            value, grad = AbstractPPL.value_and_gradient!!(ldf, [signal])
+            @test value ≈ expected_val
+            @test only(grad) ≈ expected_grad
+            @test ldf([signal]) ≈ expected_val
+        end
+    end
+    @test readings == [1.0, 2.0]
+end

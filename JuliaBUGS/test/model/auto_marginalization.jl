@@ -1164,6 +1164,7 @@ using JuliaBUGS.Model:
         N = 20000
         counts = zeros(Int, 2, 2)
         g_sum = 0.0
+        fingerprint = UInt64(0)
         for s in 1:N
             env = Base.invokelatest(
                 forward_sample_generated_quantities!!, StableRNG(s), model
@@ -1171,8 +1172,12 @@ using JuliaBUGS.Model:
             z1 = Int(AbstractPPL.getvalue(env, @varname(z[1])))
             z2 = Int(AbstractPPL.getvalue(env, @varname(z[2])))
             counts[z1, z2] += 1
-            g_sum += AbstractPPL.getvalue(env, @varname(g))
+            g = AbstractPPL.getvalue(env, @varname(g))
+            g_sum += g
+            fingerprint = fingerprint * UInt64(0x100000001b3) + UInt64(2*z1 + z2)
+            fingerprint = fingerprint * UInt64(0x100000001b3) + reinterpret(UInt64, g)
         end
+        println("Recovery fingerprint: ", string(fingerprint; base=16), " counts: ", counts)
         P_emp = counts ./ N
         @test maximum(abs.(P_emp .- P)) < 0.02
         @test isapprox(g_sum / N, Eg; atol=0.05)

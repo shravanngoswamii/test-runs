@@ -1,3 +1,4 @@
+import { diagnoseChains } from "../src/diagnose";
 import { describe, expect, it } from "vitest";
 import { computeRhat } from "../src/rhat";
 import { uniformChain } from "./test-helpers";
@@ -42,6 +43,12 @@ describe("computeRhat", () => {
       c[250] = 0;
       return c;
     };
-    expect(computeRhat([binary(1), binary(2)])).toBeLessThan(1.05);
+    const chains = [binary(1), binary(2)];
+    const { rhat, essBulk, essTail, varies } = diagnoseChains(chains);
+    console.log("Equal first draws", { rhat, essBulk, essTail, varies });
+    expect.soft(computeRhat(chains)).toBeLessThan(1.05);
+    expect.soft(essBulk).toBeGreaterThan(0);
+    expect.soft(essTail).toBeGreaterThan(0);
+    expect.soft(varies).toBe(true);
   });
 });

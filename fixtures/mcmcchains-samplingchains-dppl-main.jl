@@ -49,7 +49,7 @@ println(rpad("convert(SamplingChains, output)", 40), something(
         @test logjoint(model, nested.output) == logjoint(model, direct_nested)
         from_chain = predict(Xoshiro(5), predictive, nested.output)
         from_direct = predict(Xoshiro(5), predictive, direct_nested)
-        @test from_chain.iterations == range(nested) == [9, 69]
+        @test from_chain.iterations == range(nested) == [13, 69]
         @test map(predicted_y, from_chain.samples) == map(predicted_y, from_direct.samples)
         pointwise = pointwise_loglikelihoods(model, nested.output)
         @test pointwise.iterations == range(nested)

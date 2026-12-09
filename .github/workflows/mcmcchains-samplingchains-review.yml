@@ -1,0 +1,337 @@
+name: Review MCMCChains SamplingChains
+
+on:
+  push:
+    branches: [sg/mcmcchains-samplingchains-review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 9059f5d8993a7a6de3a676329919072e32a43670
+  HEAD_SHA: fe716255cac91961f348db5b88e9bb46120486e3
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+        revision: [base, head]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ matrix.revision == 'base' && env.BASE_SHA || env.HEAD_SHA }}
+          path: mcmcchains
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Public API against SamplingOutput
+        shell: bash
+        run: |
+          git -C mcmcchains rev-parse HEAD | tee revision.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="mcmcchains"))
+            Pkg.add(PackageSpec(name="AbstractMCMC", version="5.18.0"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee setup.log
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-samplingchains-api.jl ${{ matrix.revision }} 2>&1 | tee api.log
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: api-${{ matrix.revision }}-${{ matrix.julia }}
+          path: '*.log'
+
+  old-abstractmcmc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+        abstractmcmc: ['5.17.0', '5.0.0', '4.5.0']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD_SHA }}
+          path: mcmcchains
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Load the head with an older AbstractMCMC, then move to 5.18
+        shell: bash
+        run: |
+          set -o pipefail
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="mcmcchains"))
+            Pkg.add(PackageSpec(name="AbstractMCMC", version=ARGS[1]))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' ${{ matrix.abstractmcmc }} 2>&1 | tee setup.log
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-samplingchains-compat.jl workflow "AbstractMCMC ${{ matrix.abstractmcmc }}" 2>&1 | tee old.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="AbstractMCMC", version="5.18.0"))
+            Pkg.status("AbstractMCMC")
+          ' 2>&1 | tee upgrade.log
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-samplingchains-compat.jl workflow "after moving to 5.18.0" 2>&1 | tee upgraded.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: old-abstractmcmc-${{ matrix.abstractmcmc }}-${{ matrix.julia }}
+          path: '*.log'
+
+  serialization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.BASE_SHA }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD_SHA }}
+          path: head
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Write on base, read on head
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="base"))
+            Pkg.add(PackageSpec(name="AbstractMCMC", version="5.18.0"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee base-setup.log
+          cp env/Manifest.toml base-manifest.toml
+          julia --startup-file=no --project=env fixtures/mcmcchains-samplingchains-compat.jl write base legacy.jls 2>&1 | tee write.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="head"); preserve=Pkg.PRESERVE_ALL)
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee head-setup.log
+          cp env/Manifest.toml head-manifest.toml
+          diff base-manifest.toml head-manifest.toml | tee manifest-diff.log || true
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-samplingchains-compat.jl read head legacy.jls 2>&1 | tee read.log
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-samplingchains-compat.jl workflow head 2>&1 | tee workflow.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: serialization-${{ matrix.julia }}
+          path: |
+            *.log
+            *-manifest.toml
+
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+        target: [base, head, head-abstractmcmc-5.17]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ matrix.target == 'base' && env.BASE_SHA || env.HEAD_SHA }}
+          path: pkg
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Run the package tests
+        shell: bash
+        run: |
+          set -o pipefail
+          git -C pkg rev-parse HEAD | tee revision.log
+          if [ "${{ matrix.target }}" = head-abstractmcmc-5.17 ]; then
+            sed -i -E 's/^AbstractMCMC = "0\.4, [^"]*"$/AbstractMCMC = "=5.17.0"/' pkg/Project.toml
+            grep -n '^AbstractMCMC = "=5.17.0"' pkg/Project.toml
+          fi
+          julia --startup-file=no --project=pkg -e '
+            using Pkg
+            Pkg.test(; julia_args=["--depwarn=yes"])
+          ' 2>&1 | tee suite.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: suite-${{ matrix.target }}-${{ matrix.julia }}
+          path: '*.log'
+
+  turing-resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD_SHA }}
+          path: mcmcchains
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Ask the normal resolver
+        shell: bash
+        run: |
+          attempt() {
+            name=$1; shift
+            echo "### $name" | tee -a resolve.log
+            julia --startup-file=no --project="resolve-$name" -e "using Pkg; $*; Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)" >> resolve.log 2>&1 \
+              && echo "RESOLVED $name" | tee -a resolve.log || echo "FAILED $name" | tee -a resolve.log
+          }
+          attempt turing-and-mcmcchains 'Pkg.add(["Turing", "MCMCChains"])'
+          attempt turing-mcmcchains-8 'Pkg.add([PackageSpec(name="Turing"), PackageSpec(name="MCMCChains", version="8")])'
+          attempt turing-pr-head 'Pkg.add("Turing"); Pkg.develop(PackageSpec(path="mcmcchains"))'
+          attempt dynamicppl-mcmcchains-8 'Pkg.add([PackageSpec(name="DynamicPPL"), PackageSpec(name="MCMCChains", version="8")])'
+          grep -E "^(###|RESOLVED|FAILED)|Unsatisfiable|restricted|Turing v|DynamicPPL v|MCMCChains v|AbstractMCMC v" resolve.log | tee resolve-summary.log
+      - name: Workflow on the normally resolved stack
+        shell: bash
+        run: |
+          set -o pipefail
+          julia --startup-file=no --project=resolve-turing-and-mcmcchains -e '
+            using Pkg
+            Pkg.add(["DynamicPPL", "AbstractMCMC", "LinearAlgebra", "Random", "Test"])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee control-setup.log
+          julia --startup-file=no --depwarn=yes --project=resolve-turing-and-mcmcchains fixtures/mcmcchains-samplingchains-turing-control.jl 2>&1 | tee control.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: turing-resolve-${{ matrix.julia }}
+          path: '*.log'
+
+  turing-override:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: released
+            turing_repo: TuringLang/Turing.jl
+            turing_sha: 9d783709e6534a4bace5808da2e15b22e29495db
+            julia: '1.10.8'
+          - stack: released
+            turing_repo: TuringLang/Turing.jl
+            turing_sha: 9d783709e6534a4bace5808da2e15b22e29495db
+            julia: '1'
+          - stack: turing-2914
+            turing_repo: shravanngoswamii/Turing.jl
+            turing_sha: 98e649d62ce830288eb53b38e962df7187e2fdfc
+            julia: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD_SHA }}
+          path: deps/MCMCChains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ matrix.turing_repo }}
+          ref: ${{ matrix.turing_sha }}
+          path: deps/Turing
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: 13dd27f247476ec5f3f276ed69e6ce3e13b6a12c
+          path: deps/DynamicPPL
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: JuliaBayes/FlexiChains.jl
+          ref: 3f1a84d00c8c099557dd324cdc3c02437c3ac659
+          path: deps/FlexiChains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/AdvancedHMC.jl
+          ref: 7127da66e48b465d5be35a3838ff16d9c0f8b0cc
+          path: deps/AdvancedHMC
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/AdvancedMH.jl
+          ref: b5ee2440d14b8369633a0f668c627db4500c749a
+          path: deps/AdvancedMH
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Widen only the MCMCChains compat bound to admit 8
+        shell: bash
+        run: |
+          for package in Turing DynamicPPL FlexiChains AdvancedHMC AdvancedMH; do
+            sed -i -E 's/^MCMCChains = "([0-9][^"]*)"$/MCMCChains = "\1, 8"/' "deps/$package/Project.toml"
+            echo "$package $(git -C deps/$package rev-parse HEAD)" | tee -a override.log
+            git -C "deps/$package" diff | tee -a override.log
+          done
+          echo "MCMCChains $(git -C deps/MCMCChains rev-parse HEAD)" | tee -a override.log
+      - name: Resolve the overridden stack
+        shell: bash
+        run: |
+          set -o pipefail
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop([PackageSpec(path=joinpath("deps", p)) for p in ("MCMCChains", "Turing", "DynamicPPL", "FlexiChains", "AdvancedHMC", "AdvancedMH")])
+            Pkg.add([PackageSpec(name="AbstractMCMC", version="5.18.0"), PackageSpec(name="LinearAlgebra"), PackageSpec(name="Random"), PackageSpec(name="Test")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee setup.log
+      - name: Bayesian workflow across the package boundary
+        shell: bash
+        run: |
+          set -o pipefail
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-samplingchains-turing.jl ${{ matrix.stack }} 2>&1 | tee workflow.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: turing-${{ matrix.stack }}-${{ matrix.julia }}
+          path: '*.log'

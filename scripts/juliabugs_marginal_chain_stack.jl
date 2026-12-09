@@ -1,5 +1,6 @@
 # Smallest task stack a marginalized log density needs for N independent two-component
-# mixture latents, against the closed form, and how long compiling takes.
+# mixture latents, each reaching its observation through a chain of deterministic nodes,
+# against the closed form.
 using JuliaBUGS, LogDensityProblems, Distributions
 
 const SIZES_MIB = (1, 2, 4, 8, 16, 32, 64, 128, 256)
@@ -26,15 +27,18 @@ def = @bugs begin
     mu ~ dnorm(0, 1)
     for i in 1:N
         z[i] ~ dbern(0.5)
-        m[i] = mu + z[i]
-        y[i] ~ dnorm(m[i], 1)
+        a[i, 1] = mu + z[i]
+        for j in 2:J
+            a[i, j] = a[i, j - 1] * 1
+        end
+        y[i] ~ dnorm(a[i, J], 1)
     end
 end
 
-for N in (250, 500, 1000, 2000)
+for (N, J) in ((300, 1), (300, 10), (600, 10))
     y = collect(range(-1, 2; length=N))
-    t = @elapsed model = JuliaBUGS.set_evaluation_mode(
-        JuliaBUGS.settrans(JuliaBUGS.compile(def, (N=N, y=y)), true),
+    model = JuliaBUGS.set_evaluation_mode(
+        JuliaBUGS.settrans(JuliaBUGS.compile(def, (N=N, J=J, y=y)), true),
         JuliaBUGS.UseAutoMarginalization(),
     )
     mu = 0.4
@@ -46,5 +50,5 @@ for N in (250, 500, 1000, 2000)
     task = Task(f, 2 * something(mib, 256) * 2^20)
     schedule(task)
     value = mib === nothing ? NaN : fetch(task)
-    println("N=$N: compile $(round(t; digits=1)) s, needs $mib MiB, value $value, expected $expected")
+    println("N=$N J=$J: $(length(model.graph_evaluation_data.sorted_nodes)) nodes, needs $mib MiB, value $value, expected $expected")
 end

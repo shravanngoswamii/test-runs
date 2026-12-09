@@ -114,12 +114,11 @@ end
 end
 
 # Run the exact PR testset against each checkout.
-source = read(joinpath("head", "test", "model.jl"), String)
-pr_testset = match(
-    r"(?ms)^    @testset "log densities and returned\(\) with an AbstractInitStrategy" begin
-.*?^    end$",
-    source,
-).match
+source = readlines(joinpath("head", "test", "model.jl"))
+label = "log densities and returned() with an AbstractInitStrategy"
+first_line = findfirst(line -> occursin(label, line), source)
+last_line = findnext(==("    end"), source, first_line)
+pr_testset = join(source[first_line:last_line], '\n')
 if is_head
     include_string(@__MODULE__, pr_testset, "PR test/model.jl")
 else

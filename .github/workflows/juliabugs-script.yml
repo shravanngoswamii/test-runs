@@ -54,5 +54,20 @@ jobs:
                 Pkg.pin(String(name))
             end
             Pkg.status()'
-      - name: Run the script
-        run: julia --project=env --threads=4 "${{ inputs.script }}"
+      - name: Compare base and head on one runner
+        env:
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          set -euo pipefail
+          ulimit -s 2097152
+          git -C jb fetch --depth=1 origin refs/heads/juliabugs/codex-review-memo-hint-base
+          base=$(git -C jb rev-parse FETCH_HEAD)
+          head=$(git -C jb rev-parse HEAD)
+          echo "Base: $base"
+          echo "Head: $head"
+          git -C jb checkout "$base" -- JuliaBUGS/src/model/evaluation.jl
+          julia --depwarn=yes --project=env --threads=1 "$SCRIPT" | tee base.out
+          git -C jb checkout "$head" -- JuliaBUGS/src/model/evaluation.jl
+          julia --depwarn=yes --project=env --threads=1 "$SCRIPT" | tee head.out
+          diff -u <(grep '^VALUE ' base.out) <(grep '^VALUE ' head.out)
+          echo "All log densities and gradients matched bit for bit"

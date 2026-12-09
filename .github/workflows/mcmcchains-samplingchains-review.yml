@@ -4,6 +4,10 @@ on:
   push:
     branches: [sg/mcmcchains-samplingchains-review]
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: Space-separated job names to run
+        default: api old-abstractmcmc serialization suite turing-resolve turing-override
 
 permissions:
   contents: read
@@ -15,6 +19,7 @@ env:
 
 jobs:
   api:
+    if: github.event_name == 'push' || contains(format(' {0} ', inputs.jobs), ' api ')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -55,6 +60,7 @@ jobs:
           path: '*.log'
 
   old-abstractmcmc:
+    if: github.event_name == 'push' || contains(format(' {0} ', inputs.jobs), ' old-abstractmcmc ')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -100,6 +106,7 @@ jobs:
           path: '*.log'
 
   serialization:
+    if: github.event_name == 'push' || contains(format(' {0} ', inputs.jobs), ' serialization ')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -155,6 +162,7 @@ jobs:
             *-manifest.toml
 
   suite:
+    if: github.event_name == 'push' || contains(format(' {0} ', inputs.jobs), ' suite ')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -193,6 +201,7 @@ jobs:
           path: '*.log'
 
   turing-resolve:
+    if: github.event_name == 'push' || contains(format(' {0} ', inputs.jobs), ' turing-resolve ')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -244,6 +253,7 @@ jobs:
           path: '*.log'
 
   turing-override:
+    if: github.event_name == 'push' || contains(format(' {0} ', inputs.jobs), ' turing-override ')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:

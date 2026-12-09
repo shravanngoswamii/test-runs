@@ -56,7 +56,7 @@ else
         numbers = summary_numbers(chain)
         @test all(isfinite, numbers.ess)
         @test numbers.rhat[2] > numbers.rhat[1]
-        @test size(chain[:, :a, :]) == (400, 1, 4)
+        @test size(chain[:, [:a], :]) == (400, 1, 4)
         @test size(chainscat(chain[:, :, 1:2], chain[:, :, 3:4])) == (400, 3, 4)
         @test size(AbstractMCMC.chainsstack([chain[:, :, [1]], chain[:, :, [2]]])) == (400, 3, 2)
         @test size(Array(Chains(chain, :parameters))) == (1600, 2)

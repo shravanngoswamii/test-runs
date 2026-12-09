@@ -210,9 +210,13 @@ end
 println("\n# Display")
 large = sample(Xoshiro(5), Toy(), Walk(), MCMCSerial(), 1000, 4; chain_type = SamplingOutput, progress = false)
 for (name, value) in ("SamplingOutput" => large, "SamplingChains" => SamplingChains(large))
-    shown = sprint(show, MIME"text/plain"(), value)
-    println(name, " text/plain: ", length(shown), " characters, ", count('\n', shown) + 1, " lines")
-    println("  starts: ", repr(first(shown, 160)))
+    for context in (nothing, (:limit => true, :displaysize => (24, 80)))
+        shown = context === nothing ? sprint(show, MIME"text/plain"(), value) :
+                sprint(show, MIME"text/plain"(), value; context)
+        println(name, context === nothing ? " text/plain: " : " text/plain in a REPL-sized limited context: ",
+            length(shown), " characters, ", count('\n', shown) + 1, " lines")
+        println("  starts: ", repr(first(shown, 160)))
+    end
 end
 
 println("\n# Method ambiguities involving SamplingChains")

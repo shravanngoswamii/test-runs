@@ -6,7 +6,7 @@ const BE = JuliaBUGS.BUGSExamples
 rss() = round(Sys.maxrss() / 2^20; digits=0)
 
 for key in (:cervix, :eye_tracking)
-    ex = BE.volumes()[:volume_3][key]
+    ex = only(v[key] for v in values(BE.volumes()) if haskey(v, key))
     println("== $key")
     model = try
         JuliaBUGS.compile(ex.model_def, ex.data, ex.inits)

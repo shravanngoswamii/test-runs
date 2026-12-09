@@ -23,11 +23,11 @@ function smallest_stack(f)
 end
 
 def = @bugs begin
-    mu ~ Normal(0, 1)
+    mu ~ dnorm(0, 1)
     for i in 1:N
-        z[i] ~ Bernoulli(0.5)
+        z[i] ~ dbern(0.5)
         m[i] = mu + z[i]
-        y[i] ~ Normal(m[i], 1)
+        y[i] ~ dnorm(m[i], 1)
     end
 end
 

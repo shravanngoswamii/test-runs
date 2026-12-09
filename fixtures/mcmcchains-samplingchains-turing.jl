@@ -16,7 +16,7 @@ function outcome(f)
     try
         return (:ok, f())
     catch e
-        return (:error, typeof(e), first(split(sprint(showerror, e), '\n')))
+        return (:error, typeof(e), first(Base.split(sprint(showerror, e), '\n')))
     end
 end
 

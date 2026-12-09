@@ -3,7 +3,7 @@
 using JuliaBUGS, LogDensityProblems, Random, ADTypes, ForwardDiff
 
 const BE = JuliaBUGS.BUGSExamples
-const SIZES_MIB = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
+const SIZES_MIB = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
 
 function smallest_stack(f)
     for mib in SIZES_MIB
@@ -13,7 +13,9 @@ function smallest_stack(f)
             fetch(t)
             true
         catch err
-            err isa TaskFailedException && t.result isa StackOverflowError || rethrow()
+            overflow = err isa StackOverflowError ||
+                (err isa TaskFailedException && t.result isa StackOverflowError)
+            overflow || rethrow()
             false
         end
         ok && return mib

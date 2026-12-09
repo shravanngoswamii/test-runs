@@ -34,6 +34,31 @@ describe("buildDiagnosticsReport", () => {
     expect(report.converged).toBe(v?.converged);
   });
 
+  it("counts a poorly mixed variable even when its split chains start on the same value", () => {
+    const nDraws = 256;
+    const valueFlat: number[] = [];
+    let state = 12345;
+    for (let chain = 0; chain < 4; chain++) {
+      for (let draw = 0; draw < nDraws; draw++) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        valueFlat.push(state / 4294967296);
+      }
+      for (let draw = 0; draw < nDraws; draw++) {
+        const isZero = chain < 2 ? draw % 8 !== 1 : draw % 8 === 0;
+        valueFlat.push(isZero ? 0 : 1);
+      }
+    }
+    const samples = parseSamples({
+      size: [nDraws, 2, 4],
+      value_flat: valueFlat,
+      parameters: ["x", "z"],
+      name_map: { internals: [] },
+    });
+    const report = buildDiagnosticsReport(samples, { thresholds: { rhatMax: 1.1, essMin: 1 } });
+    expect.soft(report.variables.find((v) => v.variable === "z")?.rhat).toBeGreaterThan(1.1);
+    expect.soft(report.converged).toBe(false);
+  });
+
   it("honors custom thresholds", () => {
     const report = buildDiagnosticsReport(makeSamples(), {
       thresholds: { rhatMax: 1, essMin: 1e9 },

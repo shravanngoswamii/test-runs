@@ -1,5 +1,5 @@
-import { diagnoseChains } from "../src/diagnose";
 import { describe, expect, it } from "vitest";
+import { diagnoseChains } from "../src/index";
 import { computeRhat } from "../src/rhat";
 import { uniformChain } from "./test-helpers";
 

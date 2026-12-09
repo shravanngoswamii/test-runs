@@ -1,0 +1,64 @@
+name: Review DynamicPPL init strategies
+
+on:
+  push:
+    branches: [sg/dynamicppl-init-strategy-review]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: 4e5e66e1704e9e947ecde8c694c447a837e569a4
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: 839b6c9be5d4c89207738664daae0c9675e78d32
+          path: head
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Compare model evaluation strategies
+        shell: bash
+        run: |
+          mkdir review-env
+          for revision in base head; do
+            julia --startup-file=no --project=review-env -e '
+              using Pkg
+              revision = only(ARGS)
+              Pkg.develop(PackageSpec(path=abspath(revision)); preserve=Pkg.PRESERVE_ALL)
+              if revision == "base"
+                  Pkg.add([Pkg.PackageSpec(name="Distributions"), Pkg.PackageSpec(name="MCMCChains", version="7"), Pkg.PackageSpec(name="AbstractMCMC")]; preserve=Pkg.PRESERVE_ALL)
+              end
+              Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+            ' -- "$revision"
+            cp review-env/Manifest.toml "$revision-manifest.toml"
+            julia --startup-file=no --depwarn=yes --project=review-env fixtures/dynamicppl-init-strategy-review.jl "$revision" | tee "$revision.log"
+          done
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: init-strategy-review-${{ matrix.julia }}
+          path: |
+            *-manifest.toml
+            *.log

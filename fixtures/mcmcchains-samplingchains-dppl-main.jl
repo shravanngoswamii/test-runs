@@ -27,7 +27,8 @@ predictive = growth(fill(missing, length(t)), t)
 predicted_y(draw) = [draw.params[@varname(y[i])] for i in eachindex(t)]
 
 rng = Xoshiro(3)
-draws = [VarNamedTuple(rand(rng, model)) for _ in 1:12, _ in 1:3]
+as_vnt(draw) = draw isa VarNamedTuple ? draw : VarNamedTuple(draw)
+draws = [as_vnt(rand(rng, model)) for _ in 1:12, _ in 1:3]
 output = SamplingOutput(draws; iterations = [3, 4, 6, 9, 13, 18, 24, 31, 39, 48, 58, 69])
 chain = SamplingChains(output)
 selected = chain[[2, 5, 9, 12], [3, 1]]

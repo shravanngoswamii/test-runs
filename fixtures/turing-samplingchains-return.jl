@@ -1,11 +1,12 @@
 using AbstractMCMC: SamplingOutput
 using DynamicPPL: ParamsWithStats, VarNamedTuple
+using LinearAlgebra: I
 using MCMCChains: Chains, SamplingChains
 using Random: Xoshiro
 using Test, Turing
 
 @model function calibration(observed)
-    effects ~ MvNormal(zeros(2), 1.0)
+    effects ~ MvNormal(zeros(2), I)
     observed ~ Normal(first(effects), 1.0)
     return effects
 end
@@ -40,7 +41,20 @@ else
             Xoshiro(15), model, MH(), MCMCThreads(), 5, 2; chain_type=SamplingChains,
             save_state=true, verbose=false,
         )
-        @test threaded.output.samples == ensemble.output.samples
+        threaded_expected = sample(
+            Xoshiro(15), model, MH(), MCMCThreads(), 5, 2; chain_type=SamplingOutput,
+            save_state=true, verbose=false,
+        )
+        @test threaded.output.samples == threaded_expected.samples
+        continued = sample(
+            Xoshiro(41), model, MH(), 3; chain_type=SamplingChains,
+            initial_state=only(single.output.sampler_states), verbose=false,
+        )
+        continued_expected = sample(
+            Xoshiro(41), model, MH(), 3; chain_type=SamplingOutput,
+            initial_state=only(expected.sampler_states), verbose=false,
+        )
+        @test continued.output.samples == continued_expected.samples
         selected = ensemble[[1, 3, 5], 2]
         @test size(returned(model, selected.output)) == (3, 1)
         @test returned(model, selected.output)[1] == ensemble[1, 2].params[@varname(effects)]
@@ -50,8 +64,10 @@ else
         @test size(emcee) == (4, 6)
         @test eltype(emcee.output.samples) <: ParamsWithStats
         legacy_emcee = sample(Xoshiro(15), model, Emcee(6), 4; chain_type=Chains, verbose=false)
-        @test Array(legacy_emcee[:, [Symbol("effects[1]")], :])[:, 1, :] ==
+        @test reshape(Array(legacy_emcee[Symbol(@varname(effects[1]))]), 4, 6) ==
             map(draw -> first(draw.params[@varname(effects)]), emcee.output.samples)
+        @test size(sample(Xoshiro(15), model, NUTS(0, 0.65), 4; chain_type=SamplingChains, verbose=false)) == (4, 1)
+        @test size(sample(Xoshiro(15), model, SMC(), 8; chain_type=SamplingChains, verbose=false)) == (8, 1)
         legacy = sample(Xoshiro(15), model, MH(), 5; chain_type=Chains, verbose=false)
         @test legacy isa Chains
         @test typeof(sample(Xoshiro(15), model, MH(), 5; verbose=false)) === Turing.Inference.VNChain

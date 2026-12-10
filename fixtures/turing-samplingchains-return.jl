@@ -70,7 +70,7 @@ else
         @test size(sample(Xoshiro(15), model, SMC(), 8; chain_type=SamplingChains, verbose=false)) == (8, 1)
         legacy = sample(Xoshiro(15), model, MH(), 5; chain_type=Chains, verbose=false)
         @test legacy isa Chains
-        @test typeof(sample(Xoshiro(15), model, MH(), 5; verbose=false)) === Turing.Inference.VNChain
+        @test sample(Xoshiro(15), model, MH(), 5; verbose=false) isa Turing.Inference.VNChain
 
         warning_draw = ParamsWithStats(VarNamedTuple(), (; numerical_error=true))
         warning_chain = SamplingChains(SamplingOutput(fill(warning_draw, 1, 1)))

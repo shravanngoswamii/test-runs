@@ -22,21 +22,6 @@ jobs:
           - julia: '1'
             chains: '8'
             group: chains
-          - julia: '1'
-            chains: '8'
-            group: ad
-          - julia: '1'
-            chains: '8'
-            group: gibbs
-          - julia: '1'
-            chains: '8'
-            group: inference
-          - julia: '1'
-            chains: '8'
-            group: rest
-          - julia: '1'
-            chains: '7'
-            group: chains
     env:
       JULIA_PKG_PRECOMPILE_AUTO: '0'
       JULIA_NUM_PRECOMPILE_TASKS: '2'

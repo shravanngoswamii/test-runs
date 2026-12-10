@@ -42,12 +42,12 @@ jobs:
       - name: Resolve one dependency set
         shell: bash
         run: |
+          if [ "${{ matrix.julia }}" = "1.10.8" ]; then
+            sed -i '/^\[compat\]/,$s/^DynamicPPL = .*/DynamicPPL = "=0.42.13"/' target/test/Project.toml
+            sed -i '/^\[compat\]/,$s/^Bijectors = .*/Bijectors = "=0.16.0"/' target/test/Project.toml
+          fi
           julia --startup-file=no --project=target/test -e '
             using Pkg
-            if VERSION == v"1.10.8"
-                Pkg.compat("DynamicPPL", "=0.42.13")
-                Pkg.compat("Bijectors", "=0.15.17")
-            end
             Pkg.develop(path=abspath("target"))
             Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
           ' 2>&1 | tee resolution.log

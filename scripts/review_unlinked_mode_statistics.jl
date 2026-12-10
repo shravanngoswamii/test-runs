@@ -29,7 +29,7 @@ end
     p = fill(1 / 3, 3)
     z = zeros(3)
     tied = Dirichlet(3, 2.0)
-    known = MvNormal(z, ones(3))
+    known = MvNormal(z, Matrix(1.0I, 3, 3))
     bare = maximum_a_posteriori(
         StableRNG(1), latent(tied); link=false, initial_params=InitFromParams((x=p,))
     )
@@ -37,7 +37,7 @@ end
         StableRNG(1), separate(); link=false, initial_params=InitFromParams((p=p, z=z))
     )
     known_product = maximum_a_posteriori(
-        StableRNG(1), latent(product_distribution((tied, known)));
+        StableRNG(1), latent(product_distribution(tied, known));
         link=false, initial_params=InitFromParams((x=hcat(p, z),))
     )
     pure = maximum_a_posteriori(
@@ -58,7 +58,7 @@ end
         ((NoLinkMv(), tied), hcat(z, p), 4:6),
     )
         mixed = maximum_a_posteriori(
-            StableRNG(1), latent(product_distribution(parts));
+            StableRNG(1), latent(product_distribution(parts...));
             link=false, initial_params=InitFromParams((x=initial,))
         )
         @test coef(mixed) ≈ vec(initial)

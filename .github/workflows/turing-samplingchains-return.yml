@@ -110,6 +110,8 @@ jobs:
         if: matrix.chains == '8' && matrix.group == 'chains' && matrix.julia == '1'
         shell: bash
         run: |
+          cp deps/Turing/ext/TuringMCMCChainsExt.jl extension-before.jl
+          cp deps/Turing/test/mcmc/chains.jl chains-before.jl
           JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=format-env -e '
             using Pkg
             Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
@@ -119,8 +121,8 @@ jobs:
                 format(["ext/TuringMCMCChainsExt.jl", "test/mcmc/chains.jl"])
             end
           '
-          git -C deps/Turing diff --unified=0 > formatted.patch
-          diff -u turing-samplingchains.patch formatted.patch
+          diff -u extension-before.jl deps/Turing/ext/TuringMCMCChainsExt.jl
+          diff -u chains-before.jl deps/Turing/test/mcmc/chains.jl
       - name: Run Turing tests
         shell: bash
         run: |

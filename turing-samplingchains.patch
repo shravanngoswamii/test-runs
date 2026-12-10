@@ -12,10 +12,10 @@ index db4c71918..8b241a19c 100644
 -MCMCChains = "5, 6, 7"
 +MCMCChains = "5, 6, 7, 8"
 diff --git a/ext/TuringMCMCChainsExt.jl b/ext/TuringMCMCChainsExt.jl
-index 720a45928..ab15d8041 100644
+index 720a45928..e8ccda351 100644
 --- a/ext/TuringMCMCChainsExt.jl
 +++ b/ext/TuringMCMCChainsExt.jl
-@@ -9,0 +10,26 @@ import Turing.Inference: bundle_smc_samples, post_sample_hook
+@@ -9,0 +10,29 @@ import Turing.Inference: bundle_smc_samples, post_sample_hook
 +if isdefined(MCMCChains, :SamplingChains)
 +    function AbstractMCMC.bundle_samples(
 +        samples,
@@ -33,7 +33,10 @@ index 720a45928..ab15d8041 100644
 +    end
 +
 +    function post_sample_hook(
-+        chain::MCMCChains.SamplingChains, ::Union{HMC,NUTS,HMCDA}; verbose::Bool=true, kwargs...
++        chain::MCMCChains.SamplingChains,
++        ::Union{HMC,NUTS,HMCDA};
++        verbose::Bool=true,
++        kwargs...,
 +    )
 +        n_divergent = count(
 +            draw -> get(draw.stats, :numerical_error, false) === true, chain.output.samples
@@ -42,7 +45,7 @@ index 720a45928..ab15d8041 100644
 +    end
 +end
 +
-@@ -77,0 +104,4 @@ function post_sample_hook(
+@@ -77,0 +107,4 @@ function post_sample_hook(
 +    return warn_divergences(n_divergent, verbose)
 +end
 +

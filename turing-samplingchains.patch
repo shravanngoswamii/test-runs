@@ -1,0 +1,78 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index ddc315e5a..2d26f3f84 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -2,0 +3 @@
++  - `sample` supports `chain_type=MCMCChains.SamplingChains` to keep structured draws for model evaluation.
+diff --git a/Project.toml b/Project.toml
+index db4c71918..8b241a19c 100644
+--- a/Project.toml
++++ b/Project.toml
+@@ -70 +70 @@ LogDensityProblems = "2"
+-MCMCChains = "5, 6, 7"
++MCMCChains = "5, 6, 7, 8"
+diff --git a/ext/TuringMCMCChainsExt.jl b/ext/TuringMCMCChainsExt.jl
+index 720a45928..ab15d8041 100644
+--- a/ext/TuringMCMCChainsExt.jl
++++ b/ext/TuringMCMCChainsExt.jl
+@@ -9,0 +10,26 @@ import Turing.Inference: bundle_smc_samples, post_sample_hook
++if isdefined(MCMCChains, :SamplingChains)
++    function AbstractMCMC.bundle_samples(
++        samples,
++        model::DynamicPPL.Model,
++        sampler::AbstractMCMC.AbstractSampler,
++        state,
++        ::Type{MCMCChains.SamplingChains};
++        kwargs...,
++    )
++        draws = sampler isa Emcee ? permutedims(stack(samples)) : samples
++        output = AbstractMCMC.bundle_samples(
++            draws, model, sampler, state, AbstractMCMC.SamplingOutput; kwargs...
++        )
++        return MCMCChains.SamplingChains(output)
++    end
++
++    function post_sample_hook(
++        chain::MCMCChains.SamplingChains, ::Union{HMC,NUTS,HMCDA}; verbose::Bool=true, kwargs...
++    )
++        n_divergent = count(
++            draw -> get(draw.stats, :numerical_error, false) === true, chain.output.samples
++        )
++        return warn_divergences(n_divergent, verbose)
++    end
++end
++
+@@ -77,0 +104,4 @@ function post_sample_hook(
++    return warn_divergences(n_divergent, verbose)
++end
++
++function warn_divergences(n_divergent, verbose)
+diff --git a/test/Project.toml b/test/Project.toml
+index ba76c572b..cea1c36de 100644
+--- a/test/Project.toml
++++ b/test/Project.toml
+@@ -66 +66 @@ LogDensityProblemsAD = "1.4"
+-MCMCChains = "7"
++MCMCChains = "7, 8"
+diff --git a/test/mcmc/chains.jl b/test/mcmc/chains.jl
+index 7189448d4..453d8abc8 100644
+--- a/test/mcmc/chains.jl
++++ b/test/mcmc/chains.jl
+@@ -450,0 +451,17 @@ end
++if isdefined(MCMCChains, :SamplingChains)
++    @testset "SamplingChains" begin
++        @model demo() = x ~ Normal()
++        model = demo()
++        chain_type = MCMCChains.SamplingChains
++        chain = sample(
++            Xoshiro(68), model, MH(), MCMCSerial(), 4, 2; chain_type, save_state=true
++        )
++        @test chain isa MCMCChains.SamplingChains
++        @test size(chain) == (4, 2)
++        @test all(!ismissing, chain.output.sampler_states)
++
++        walkers = sample(Xoshiro(68), model, Emcee(4), 5; chain_type)
++        @test size(walkers) == (5, 4)
++    end
++end
++

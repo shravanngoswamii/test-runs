@@ -1,0 +1,61 @@
+name: Check mode statistics with fixed transforms
+
+on:
+  push:
+    branches: [sg/recheck-mode-statistics]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: d06c8b3e585cb22aa5d972941e85c59e9ebf3406
+          path: target
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: c8c5692b4d408a2c9ee80295144b2f75f625d7c4
+          path: head
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Set up shared dependency environment
+        run: |
+          julia --startup-file=no --project=target/test -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.update()
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          '
+      - name: Compare the base and PR implementations
+        shell: bash
+        run: |
+          julia --startup-file=no --depwarn=yes --check-bounds=yes --project=target/test scripts/check_mode_readiness.jl base | tee base.log
+          cp head/src/optimisation/stats.jl target/src/optimisation/stats.jl
+          julia --startup-file=no --depwarn=yes --check-bounds=yes --project=target/test scripts/check_mode_readiness.jl head | tee head.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: mode-statistics-${{ matrix.julia }}
+          path: |
+            *.log
+            target/test/Manifest.toml

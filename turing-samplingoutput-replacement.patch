@@ -1,0 +1,241 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index ddc315e5a..7d9469794 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -5,0 +6,2 @@
++  - AbstractMCMC 5.17 is now the minimum supported version.
++  - `Emcee` returns one column per walker with `chain_type=SamplingOutput`.
+diff --git a/Project.toml b/Project.toml
+index db4c71918..1af1692d5 100644
+--- a/Project.toml
++++ b/Project.toml
+@@ -50 +50 @@ ADTypes = "1.18"
+-AbstractMCMC = "5.13"
++AbstractMCMC = "5.17"
+diff --git a/ext/TuringMCMCChainsExt.jl b/ext/TuringMCMCChainsExt.jl
+index 720a45928..52a6d1f9a 100644
+--- a/ext/TuringMCMCChainsExt.jl
++++ b/ext/TuringMCMCChainsExt.jl
+@@ -9,0 +10,2 @@ import Turing.Inference: bundle_smc_samples, post_sample_hook
++Turing.Inference.sampling_type(::Type{MCMCChains.Chains}) = Turing.Inference.SampleBuffer
++
+@@ -33 +35 @@ function AbstractMCMC.bundle_samples(
+-    state::EmceeState,
++    state::Union{EmceeState,Nothing},
+diff --git a/src/mcmc/Inference.jl b/src/mcmc/Inference.jl
+index 93ecfadb9..5d7554f82 100644
+--- a/src/mcmc/Inference.jl
++++ b/src/mcmc/Inference.jl
+@@ -24 +24 @@ using Random: AbstractRNG
+-using AbstractMCMC: AbstractModel, AbstractSampler
++using AbstractMCMC: AbstractModel, AbstractSampler, SamplingOutput
+diff --git a/src/mcmc/abstractmcmc.jl b/src/mcmc/abstractmcmc.jl
+index 95a5f21b0..45df6c9c5 100644
+--- a/src/mcmc/abstractmcmc.jl
++++ b/src/mcmc/abstractmcmc.jl
+@@ -126,0 +127,61 @@ post_sample_hook(chain, ::AbstractSampler; kwargs...) = nothing
++# Custom bundlers may use the final state even when it is not saved.
++struct SampleBuffer{O<:SamplingOutput} <: AbstractMCMC.AbstractChains
++    output::O
++    state::Any
++end
++
++function AbstractMCMC.bundle_samples(
++    samples,
++    model::DynamicPPL.Model,
++    sampler::AbstractSampler,
++    state,
++    ::Type{SampleBuffer};
++    kwargs...,
++)
++    output = AbstractMCMC.bundle_samples(
++        samples, model, sampler, state, SamplingOutput; kwargs...
++    )
++    return SampleBuffer(output, state)
++end
++
++sampling_type(chain_type) = chain_type
++sampling_type(::Type{<:SamplingOutput}) = SamplingOutput
++sampling_type(::Type{VNChain}) = SampleBuffer
++sampling_type(::Type{<:Vector}) = SampleBuffer
++sampling_type(::Type{AbstractVector}) = SampleBuffer
++sampling_type(::Type{AbstractVector{T}}) where {T} = SampleBuffer
++sampling_type(::Type{Any}) = SampleBuffer
++
++convert_chain(chain_type, chain, model, sampler; kwargs...) = chain
++
++function convert_chain(
++    ::Type{C}, output::SamplingOutput, model, sampler; kwargs...
++) where {C<:SamplingOutput}
++    output isa C && return output
++    return AbstractMCMC.from_samples(
++        C,
++        output.samples;
++        iterations=output.iterations,
++        sampling_stats=output.sampling_stats,
++        sampler_states=output.sampler_states,
++    )
++end
++
++function convert_chain(::Type{C}, buffer::SampleBuffer, model, sampler; kwargs...) where {C}
++    output = buffer.output
++    state = buffer.state
++    return bundle_smc_samples(
++        raw_samples(output.samples, sampler),
++        model,
++        sampler,
++        state,
++        C;
++        kwargs...,
++        stats=first(output.sampling_stats),
++        discard_initial=first(output.iterations) - 1,
++        thinning=Base.step(output.iterations),
++    )
++end
++
++raw_samples(draws, sampler) = vec(collect(draws))
++
+@@ -155 +216 @@ function AbstractMCMC.sample(
+-        chain_type,
++        chain_type=sampling_type(chain_type),
+@@ -158,0 +220 @@ function AbstractMCMC.sample(
++    chain = convert_chain(chain_type, chain, model, spl; kwargs...)
+diff --git a/src/mcmc/emcee.jl b/src/mcmc/emcee.jl
+index e67ae1fbc..da00f088c 100644
+--- a/src/mcmc/emcee.jl
++++ b/src/mcmc/emcee.jl
+@@ -173,14 +173,17 @@ end
+-function AbstractMCMC.bundle_samples(
+-    samples::Vector{<:AbstractVector},
+-    model::DynamicPPL.Model,
+-    spl::Emcee,
+-    state::EmceeState,
+-    chain_type::Type{VNChain};
+-    kwargs...,
+-)
+-    n_walkers = _get_n_walkers(spl)
+-    chains = map(1:n_walkers) do i
+-        this_walker_samples = [s[i] for s in samples]
+-        AbstractMCMC.bundle_samples(
+-            this_walker_samples, model, spl, state, VNChain; kwargs...
+-        )
++for Chain in (VNChain, SamplingOutput)
++    @eval function AbstractMCMC.bundle_samples(
++        samples::Vector{<:AbstractVector},
++        model::DynamicPPL.Model,
++        spl::Emcee,
++        state::Union{EmceeState,Nothing},
++        chain_type::Type{$Chain};
++        kwargs...,
++    )
++        n_walkers = _get_n_walkers(spl)
++        chains = map(1:n_walkers) do i
++            this_walker_samples = [s[i] for s in samples]
++            AbstractMCMC.bundle_samples(
++                this_walker_samples, model, spl, state, chain_type; kwargs...
++            )
++        end
++        return AbstractMCMC.chainscat(chains...)
+@@ -188 +190,0 @@ function AbstractMCMC.bundle_samples(
+-    return AbstractMCMC.chainscat(chains...)
+@@ -189,0 +192,2 @@ end
++
++raw_samples(draws, ::Emcee) = [collect(row) for row in eachrow(draws)]
+diff --git a/src/mcmc/hmc.jl b/src/mcmc/hmc.jl
+index e094af3ba..f7b481d9a 100644
+--- a/src/mcmc/hmc.jl
++++ b/src/mcmc/hmc.jl
+@@ -151 +151 @@ function AbstractMCMC.sample(
+-            chain_type=chain_type,
++            chain_type=sampling_type(chain_type),
+@@ -159,0 +160 @@ function AbstractMCMC.sample(
++        chn = convert_chain(chain_type, chn, model, sampler; kwargs...)
+@@ -168 +169 @@ function AbstractMCMC.sample(
+-            chain_type=chain_type,
++            chain_type=sampling_type(chain_type),
+@@ -177,0 +179 @@ function AbstractMCMC.sample(
++        chn = convert_chain(chain_type, chn, model, sampler; kwargs...)
+@@ -519,0 +522,17 @@ end
++"""
++    post_sample_hook(chain::SamplingOutput, sampler::Union{HMC,NUTS,HMCDA}; kwargs...)
++
++Emit a warning message if there are divergent transitions in the chain.
++"""
++function post_sample_hook(
++    chain::SamplingOutput, ::Union{HMC,NUTS,HMCDA}; verbose::Bool=true, kwargs...
++)
++    n_divergent = count(
++        draw -> get(draw.stats, :numerical_error, false) === true, chain.samples
++    )
++    if verbose && n_divergent > 0
++        @warn "There were $n_divergent divergent transitions. Consider reparameterising your model or using a smaller step size. For adaptive samplers such as NUTS and HMCDA, consider increasing `target_accept`."
++    end
++    return nothing
++end
++
+diff --git a/src/mcmc/particle_mcmc.jl b/src/mcmc/particle_mcmc.jl
+index 80c1c7649..120b1682b 100644
+--- a/src/mcmc/particle_mcmc.jl
++++ b/src/mcmc/particle_mcmc.jl
+@@ -742 +742,4 @@ function AbstractMCMC.sample(
+-    chain = bundle_smc_samples(transitions, model, sampler, nothing, chain_type; kwargs...)
++    chain = bundle_smc_samples(
++        transitions, model, sampler, nothing, sampling_type(chain_type); kwargs...
++    )
++    chain = convert_chain(chain_type, chain, model, sampler; kwargs...)
+diff --git a/test/Project.toml b/test/Project.toml
+index ba76c572b..309fa2aa5 100644
+--- a/test/Project.toml
++++ b/test/Project.toml
+@@ -46 +46 @@ ADTypes = "1"
+-AbstractMCMC = "5.13"
++AbstractMCMC = "5.17"
+diff --git a/test/mcmc/Inference.jl b/test/mcmc/Inference.jl
+index d2b0a9ab4..b454d6c1e 100644
+--- a/test/mcmc/Inference.jl
++++ b/test/mcmc/Inference.jl
+@@ -93,0 +94,13 @@ using Turing
++        function AbstractMCMC.bundle_samples(
++            draws,
++            model::DynamicPPL.Model,
++            ::StaticSampler,
++            state,
++            ::Type{Vector};
++            kwargs...,
++        )
++            return Any[state]
++        end
++        Turing.Inference.post_sample_hook(chain::Vector, ::StaticSampler; kwargs...) =
++            push!(chain, first(chain))
++
+@@ -94,0 +108,5 @@ using Turing
++        for chain_type in (Vector, AbstractMCMC.AbstractChains)
++            raw = sample(demo(), StaticSampler(), 1; chain_type, save_state=false)
++            @test first(raw) isa DynamicPPL.ParamsWithStats
++            @test length(raw) == 2
++        end
+diff --git a/test/mcmc/emcee.jl b/test/mcmc/emcee.jl
+index 201cbb085..b50557876 100644
+--- a/test/mcmc/emcee.jl
++++ b/test/mcmc/emcee.jl
+@@ -4,0 +5 @@ using ..NumericalTests: check_gdemo
++using AbstractMCMC: SamplingOutput
+@@ -63,0 +65,5 @@ using Turing
++        for chain_type in (SamplingOutput, SamplingOutput{DynamicPPL.ParamsWithStats})
++            output = sample(StableRNG(7), gdemo_default, Emcee(4), 5; chain_type)
++            @test output isa chain_type
++            @test size(output) == (5, 4)
++        end
+diff --git a/test/mcmc/hmc.jl b/test/mcmc/hmc.jl
+index 5251136bf..0fb40b472 100644
+--- a/test/mcmc/hmc.jl
++++ b/test/mcmc/hmc.jl
+@@ -17 +17 @@ using StatsFuns: logistic
+-using Test: @test, @testset, @test_throws
++using Test: @test, @testset, @test_throws, @test_logs
+@@ -141,0 +142,5 @@ using Turing
++        draw = DynamicPPL.ParamsWithStats(
++            DynamicPPL.VarNamedTuple(), (; numerical_error=true)
++        )
++        output = AbstractMCMC.SamplingOutput(fill(draw, 1, 1))
++        @test_logs (:warn, r"1 divergent") Turing.Inference.post_sample_hook(output, alg)

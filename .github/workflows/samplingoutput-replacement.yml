@@ -1,0 +1,96 @@
+name: Check Turing's SamplingOutput replacement
+
+on:
+  push:
+    branches: [sg/turing-samplingoutput-replacement]
+    paths: ['.github/workflows/samplingoutput-replacement.yml', 'fixtures/samplingoutput-replacement.jl', 'turing-samplingoutput-replacement.patch']
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {julia: '1.10.8', group: workflow}
+          - {julia: '1', group: workflow}
+          - {julia: '1', group: gibbs}
+          - {julia: '1', group: inference}
+          - {julia: '1', group: ad}
+          - {julia: '1', group: rest}
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: d06c8b3e585cb22aa5d972941e85c59e9ebf3406
+          path: target
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Resolve one dependency set for both revisions
+        shell: bash
+        run: |
+          git -C target apply --unidiff-zero --include=Project.toml --include=test/Project.toml ../turing-samplingoutput-replacement.patch
+          julia --startup-file=no --project=target/test -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee resolution.log
+      - name: Check the public API on the base
+        if: matrix.group == 'workflow'
+        shell: bash
+        run: julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes fixtures/samplingoutput-replacement.jl base 2>&1 | tee base.log
+      - name: Apply the replacement
+        run: git -C target apply --unidiff-zero --exclude=Project.toml --exclude=test/Project.toml ../turing-samplingoutput-replacement.patch
+      - name: Check the formatter
+        if: matrix.group == 'workflow' && matrix.julia == '1'
+        shell: bash
+        run: |
+          JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            cd("target") do
+                files = filter(endswith(".jl"), readlines(`git diff --name-only`))
+                before = read.(files)
+                format(files)
+                changed = files[before .!= read.(files)]
+                isempty(changed) || error("Formatter changed: ", join(changed, ", "))
+            end
+          '
+      - name: Check the public API on the replacement
+        if: matrix.group == 'workflow'
+        shell: bash
+        run: julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes fixtures/samplingoutput-replacement.jl head 2>&1 | tee head.log
+      - name: Run the test shard
+        if: matrix.group != 'workflow'
+        shell: bash
+        run: |
+          case "${{ matrix.group }}" in
+            gibbs) args=(mcmc/gibbs.jl) ;;
+            inference) args=(mcmc/Inference.jl) ;;
+            ad) args=(ad.jl) ;;
+            rest) args=(--skip mcmc/gibbs.jl mcmc/Inference.jl ad.jl) ;;
+          esac
+          julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes target/test/runtests.jl "${args[@]}" 2>&1 | tee suite.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: turing-samplingoutput-${{ matrix.group }}-${{ matrix.julia }}
+          path: |
+            *.log
+            turing-samplingoutput-replacement.patch
+            target/test/Manifest.toml

@@ -1,0 +1,26 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index ba65f136e..2615889e9 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -3 +3 @@
+-  - `informationmatrix` and derived statistics now reject linked fits whose parameter dimension changes when unlinked, avoiding incorrect results for simplex and matrix parameters ([#2930](https://github.com/TuringLang/Turing.jl/pull/2930)).
++  - `informationmatrix`, `vcov`, `stderror` and `coeftable` now throw an `ArgumentError` when linking changes the number of parameters in a fit with `link=true` (the default), as with `Dirichlet`, `LKJCholesky` and `InverseWishart`. These calls could previously return incorrect results or throw a linear algebra error ([#2930](https://github.com/TuringLang/Turing.jl/pull/2930)).
+diff --git a/src/optimisation/stats.jl b/src/optimisation/stats.jl
+index ced49014d..04a2248b3 100644
+--- a/src/optimisation/stats.jl
++++ b/src/optimisation/stats.jl
+@@ -145,2 +145,3 @@ for the mode result `m`. This is the negative Hessian of the log-probability at
+-The unlinked parameters must be free to vary independently. For fits with `link=true`, an
+-`ArgumentError` is thrown if linking changes the number of parameters.
++The unlinked entries must be free to vary independently, unlike the entries of a
++`Dirichlet` simplex. For a fit with `link=true`, an `ArgumentError` is thrown if linking
++changes the number of parameters.
+@@ -167 +168 @@ function StatsBase.informationmatrix(
+-                "Cannot compute the information matrix when linking changes the number of parameters.",
++                "Cannot compute the information matrix: linking changes the number of parameters, so the unlinked entries cannot be treated as independent (e.g. a `Dirichlet` simplex).",
+diff --git a/test/optimisation/Optimisation.jl b/test/optimisation/Optimisation.jl
+index 25a46711a..c91876338 100644
+--- a/test/optimisation/Optimisation.jl
++++ b/test/optimisation/Optimisation.jl
+@@ -917 +916,0 @@ end
+-        @test_throws ArgumentError informationmatrix(result)

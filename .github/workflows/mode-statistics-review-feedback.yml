@@ -1,0 +1,106 @@
+name: Check mode statistics review changes
+
+on:
+  push:
+    branches: [sg/mode-statistics-review-feedback]
+    paths: ['.github/workflows/mode-statistics-review-feedback.yml', 'scripts/mode_statistics_feedback.jl', 'mode-statistics-feedback.patch']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {julia: '1.10.8', group: workflow}
+          - {julia: '1', group: workflow}
+          - {julia: '1', group: gibbs}
+          - {julia: '1', group: inference}
+          - {julia: '1', group: ad}
+          - {julia: '1', group: rest}
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: c8c5692b4d408a2c9ee80295144b2f75f625d7c4
+          path: target
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.group == 'workflow'
+        with:
+          repository: TuringLang/Turing.jl
+          ref: d06c8b3e585cb22aa5d972941e85c59e9ebf3406
+          path: base
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Resolve the test environment
+        shell: bash
+        run: |
+          julia --startup-file=no --project=target/test -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee resolution.log
+      - name: Check the issue repro and previous PR head
+        if: matrix.group == 'workflow'
+        shell: bash
+        run: |
+          cp base/src/optimisation/stats.jl target/src/optimisation/stats.jl
+          julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes scripts/mode_statistics_feedback.jl base 2>&1 | tee base.log
+          git -C target restore -- src/optimisation/stats.jl
+          julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes scripts/mode_statistics_feedback.jl previous 2>&1 | tee previous.log
+      - name: Apply review changes
+        run: git -C target apply --unidiff-zero ../mode-statistics-feedback.patch
+      - name: Check updated errors and scope
+        if: matrix.group == 'workflow'
+        shell: bash
+        run: julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes scripts/mode_statistics_feedback.jl updated 2>&1 | tee updated.log
+      - name: Check changed files with the CI formatter
+        if: matrix.group == 'workflow' && matrix.julia == '1'
+        shell: bash
+        run: |
+          JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            cd("target") do
+                files = ["src/optimisation/stats.jl", "test/optimisation/Optimisation.jl"]
+                before = read.(files)
+                format(files)
+                changed = files[before .!= read.(files)]
+                isempty(changed) || error("Formatter changed: ", join(changed, ", "))
+            end
+          '
+      - name: Run the test shard
+        if: matrix.group != 'workflow'
+        shell: bash
+        run: |
+          case "${{ matrix.group }}" in
+            gibbs) args=(mcmc/gibbs.jl) ;;
+            inference) args=(mcmc/Inference.jl) ;;
+            ad) args=(ad.jl) ;;
+            rest) args=(--skip mcmc/gibbs.jl mcmc/Inference.jl ad.jl) ;;
+          esac
+          julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes target/test/runtests.jl "${args[@]}" 2>&1 | tee suite.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: mode-statistics-review-${{ matrix.group }}-${{ matrix.julia }}
+          path: |
+            *.log
+            mode-statistics-feedback.patch
+            target/test/Manifest.toml

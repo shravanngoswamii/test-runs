@@ -1,0 +1,68 @@
+name: Check the minimal SamplingChains tests
+
+on:
+  push:
+    branches: [sg/samplingchains-integration-checks]
+    paths: ['.github/workflows/samplingchains-minimal-review.yml', 'fixtures/samplingchains-minimal-tests.jl', 'fixtures/samplingchains-description-example.jl', 'fixtures/samplingchains-version-check.jl']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: 9059f5d8993a7a6de3a676329919072e32a43670
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/MCMCChains.jl
+          ref: 4783f8d2c14686d4bccadc405496a6af18133ece
+          path: head
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Check the example and both supported version paths
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("base"))
+            Pkg.add(PackageSpec(name="AbstractMCMC", version=v"5.18.0"))
+          '
+          julia --startup-file=no --project=env --depwarn=yes fixtures/samplingchains-version-check.jl base | tee base.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path=abspath("head")); preserve=Pkg.PRESERVE_ALL)
+          '
+          julia --startup-file=no --project=env --depwarn=yes fixtures/samplingchains-version-check.jl head | tee head.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="AbstractMCMC", version=v"5.17.0"))
+            Pkg.status()
+          '
+          julia --startup-file=no --project=env --depwarn=yes fixtures/samplingchains-version-check.jl old | tee old.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: samplingchains-minimal-${{ matrix.julia }}
+          path: |
+            *.log
+            env/Manifest.toml

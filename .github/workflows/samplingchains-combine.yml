@@ -1,0 +1,74 @@
+name: Check SamplingChains combination
+
+on:
+  push:
+    branches: [sg/samplingchains-integration-checks]
+    paths: ['.github/workflows/samplingchains-combine.yml', 'fixtures/samplingchains-combine.jl', 'samplingchains-combine.patch']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/MCMCChains.jl
+          ref: fe716255cac91961f348db5b88e9bb46120486e3
+          path: pkg
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Reproduce and verify chain combination
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("pkg"))
+            Pkg.add(PackageSpec(name="AbstractMCMC", version=v"5.18.0"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          '
+          julia --startup-file=no --project=env --depwarn=yes fixtures/samplingchains-combine.jl base | tee base.log
+          git -C pkg apply --unidiff-zero ../samplingchains-combine.patch
+          julia --startup-file=no --project=env --depwarn=yes fixtures/samplingchains-combine.jl head | tee head.log
+      - name: Check changed Julia files with the CI formatter
+        if: matrix.julia == '1'
+        shell: bash
+        run: |
+          JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            @assert pkgversion(JuliaFormatter) == v"1.0.62"
+            cd("pkg") do
+                format(["src/sampling_output.jl", "test/sampling_output_tests.jl"])
+            end
+          '
+          git -C pkg diff --unified=0 > formatted.patch
+          diff -u samplingchains-combine.patch formatted.patch
+      - name: Run the full MCMCChains suite
+        shell: bash
+        run: |
+          julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.test(; julia_args=["--depwarn=yes"])' | tee suite.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: samplingchains-combine-${{ matrix.julia }}
+          path: |
+            *.log
+            *.patch
+            env/Manifest.toml

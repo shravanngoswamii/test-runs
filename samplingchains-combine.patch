@@ -1,0 +1,28 @@
+diff --git a/src/sampling_output.jl b/src/sampling_output.jl
+index 53685d4..ebe265c 100644
+--- a/src/sampling_output.jl
++++ b/src/sampling_output.jl
+@@ -12,0 +13 @@ Saved sampler states still refer to the end of each original run.
++Use `AbstractMCMC.chainscat` to combine chains with matching iteration numbers.
+@@ -45,0 +47,8 @@ end
++
++function AbstractMCMC.chainscat(chain::SamplingChains, chains::SamplingChains...)
++    outputs = map(c -> c.output, chains)
++    return SamplingChains(AbstractMCMC.chainscat(chain.output, outputs...))
++end
++
++AbstractMCMC.chainsstack(chains::AbstractVector{<:SamplingChains}) =
++    AbstractMCMC.chainscat(chains...)
+diff --git a/test/sampling_output_tests.jl b/test/sampling_output_tests.jl
+index 84bed90..fb4f39a 100644
+--- a/test/sampling_output_tests.jl
++++ b/test/sampling_output_tests.jl
+@@ -19,0 +20,8 @@ import AbstractMCMC
++
++        parts = [chain[:, 2], chain[:, 1]]
++        for combined in (AbstractMCMC.chainscat(parts...), AbstractMCMC.chainsstack(parts))
++            @test combined isa SamplingChains
++            @test combined.output.samples == draws[:, [2, 1]]
++            @test range(combined) == range(chain)
++            @test combined.output.sampler_states == [[2], [1]]
++        end

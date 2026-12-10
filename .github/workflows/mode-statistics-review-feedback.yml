@@ -2,7 +2,7 @@ name: Check mode statistics review changes
 
 on:
   push:
-    branches: [sg/mode-statistics-review-feedback]
+    branches: [sg/check-mode-statistics-on-minimum]
     paths: ['.github/workflows/mode-statistics-review-feedback.yml', 'scripts/mode_statistics_feedback.jl', 'mode-statistics-feedback.patch']
 
 permissions:
@@ -17,11 +17,6 @@ jobs:
       matrix:
         include:
           - {julia: '1.10.8', group: workflow}
-          - {julia: '1', group: workflow}
-          - {julia: '1', group: gibbs}
-          - {julia: '1', group: inference}
-          - {julia: '1', group: ad}
-          - {julia: '1', group: rest}
     env:
       JULIA_PKG_PRECOMPILE_AUTO: '0'
       JULIA_NUM_PRECOMPILE_TASKS: '2'

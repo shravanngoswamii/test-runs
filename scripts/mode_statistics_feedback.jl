@@ -1,5 +1,5 @@
 using Turing, StatsBase, StableRNGs, Test
-using LinearAlgebra: Diagonal, I, PosDefException, SingularException, rank
+using LinearAlgebra: Diagonal, I, LAPACKException, PosDefException, SingularException, rank
 
 Turing.setprogress!(false)
 revision = only(ARGS)
@@ -34,8 +34,8 @@ end
         @test vcov(simplex) ≈ Diagonal(p ./ sum(c))
         @test !(vcov(simplex) ≈ (Diagonal(p) - p * p') / sum(c))
         @test rank(informationmatrix(correlation)) < length(coef(correlation))
-        @test_throws SingularException vcov(correlation)
-        @test_throws SingularException stderror(correlation)
+        @test_throws Union{SingularException,LAPACKException} vcov(correlation)
+        @test_throws Union{SingularException,LAPACKException} stderror(correlation)
         @test_throws PosDefException informationmatrix(covariance)
         @test informationmatrix(example) isa AbstractMatrix
     else

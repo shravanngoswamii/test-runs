@@ -1,0 +1,70 @@
+name: Review unlinked mode statistics
+
+on:
+  push:
+    branches: [sg/review-unlinked-mode-statistics]
+    paths: ['.github/workflows/review-unlinked-mode-statistics.yml', 'scripts/review_unlinked_mode_statistics.jl']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 3a294dd1a280cc459d25a72b525ab544514cc97e
+          path: target
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 3860aa758aa45daaba60ef15facf0f67cf188f9a
+          path: proposed
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Resolve one dependency set
+        shell: bash
+        run: |
+          julia --startup-file=no --project=target/test -e '
+            using Pkg
+            if VERSION == v"1.10.8"
+                Pkg.compat("DynamicPPL", "=0.42.13")
+                Pkg.compat("Bijectors", "=0.15.17")
+            end
+            Pkg.develop(path=abspath("target"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee resolution.log
+      - name: Compare the two PRs
+        shell: bash
+        run: |
+          julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes scripts/review_unlinked_mode_statistics.jl parent 2>&1 | tee parent.log
+          cp proposed/src/optimisation/stats.jl target/src/optimisation/stats.jl
+          cp proposed/test/optimisation/Optimisation.jl target/test/optimisation/Optimisation.jl
+          julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes scripts/review_unlinked_mode_statistics.jl proposed 2>&1 | tee proposed.log
+      - name: Run the affected tests
+        shell: bash
+        run: julia --startup-file=no --project=target/test --depwarn=yes --check-bounds=yes target/test/runtests.jl optimisation/Optimisation.jl 2>&1 | tee optimisation.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: unlinked-statistics-${{ matrix.julia }}
+          path: |
+            *.log
+            target/test/Manifest.toml

@@ -1,7 +1,7 @@
 using AbstractMCMC: SamplingOutput
 using DynamicPPL: ParamsWithStats, VarNamedTuple
 using LinearAlgebra: I
-using MCMCChains: Chains, SamplingOutputChains
+using MCMCChains: MCMCChains, Chains, SamplingOutputChains
 using Random: Xoshiro
 using Test, Turing
 

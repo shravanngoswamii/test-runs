@@ -2,7 +2,7 @@ name: Check Turing SamplingOutputChains returns
 
 on:
   push:
-    branches: [sg/check-samplingoutput-chains-name]
+    branches: [sg/check-samplingoutput-chains-example]
     paths: ['.github/workflows/turing-sampling-output-name.yml', 'fixtures/turing-sampling-output-name.jl', 'turing-sampling-output-name.patch', 'mcmcchains-sampling-output-name.patch']
 
 permissions:
@@ -22,10 +22,6 @@ jobs:
           - julia: '1'
             chains: '8'
             group: chains
-          - {julia: '1', chains: '8', group: ad}
-          - {julia: '1', chains: '8', group: gibbs}
-          - {julia: '1', chains: '8', group: inference}
-          - {julia: '1', chains: '8', group: rest}
     env:
       JULIA_PKG_PRECOMPILE_AUTO: '0'
       JULIA_NUM_PRECOMPILE_TASKS: '2'

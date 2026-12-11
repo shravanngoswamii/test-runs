@@ -1,5 +1,6 @@
 using Turing, StatsBase, StableRNGs, Test, Random
 using LinearAlgebra: I
+using Logging: Warn
 import Distributions
 Turing.setprogress!(false)
 proposed = only(ARGS) == "proposed"
@@ -15,6 +16,10 @@ Distributions._rand!(rng::AbstractRNG, ::NoLinkMv, x::AbstractVector{<:Real}) =
 @model function separate()
     p ~ Dirichlet(3, 2.0)
     z ~ NoLinkMv()
+end
+@model function unknowns()
+    left ~ NoLinkMv()
+    right ~ NoLinkMv()
 end
 @model function observed(p)
     p ~ Dirichlet(3, 2.0)
@@ -44,10 +49,24 @@ end
         StableRNG(1), latent(product_distribution([NoLinkMv(), NoLinkMv()]));
         link=false, initial_params=InitFromParams((x=hcat(z, z),))
     )
-    @test informationmatrix(pure) ≈ I
+    warning = r"entries of x .*linked_vec_length.*distribution or one of its components"
+    if proposed
+        info = infos (:warn, warning) informationmatrix(pure)
+        @test info ≈ I
+        fit = maximum_a_posteriori(
+            StableRNG(1), unknowns();
+            link=false, initial_params=InitFromParams((left=z, right=z))
+        )
+        infos (:warn, r"entries of (left, right|right, left) .*linked_vec_length") informationmatrix(fit)
+    else
+        info = infos min_level=Warn informationmatrix(pure)
+        @test info ≈ I
+    end
     for fit in (bare, split, known_product), f in (informationmatrix, vcov, stderror, coeftable)
         if proposed
-            @test_throws ArgumentError f(fit)
+            @test_logs min_level=Warn begin
+                @test_throws ArgumentError f(fit)
+            end
         else
             @test f(fit) !== nothing
         end
@@ -62,7 +81,14 @@ end
             link=false, initial_params=InitFromParams((x=initial,))
         )
         @test coef(mixed) ≈ vec(initial)
-        cov = vcov(mixed)
+        cov = if proposed
+            for f in (informationmatrix, stderror, coeftable)
+                @test_logs (:warn, warning) f(mixed)
+            end
+            @test_logs (:warn, warning) vcov(mixed)
+        else
+            @test_logs min_level=Warn vcov(mixed)
+        end
         println("Mixed product, covariance of simplex coordinates: ", cov[dep, dep])
         @test sum(cov[dep, dep]) ≈ 1 / 3
     end
@@ -71,17 +97,22 @@ end
     @test_throws ArgumentError informationmatrix(linked)
     for link in (true, false)
         obs = maximum_a_posteriori(StableRNG(1), observed(p); link)
-        @test only(informationmatrix(obs)) ≈ 1
+        info = @test_logs min_level=Warn informationmatrix(obs)
+        @test only(info) ≈ 1
     end
 
-    counter = Ref(0)
-    fit = maximum_a_posteriori(StableRNG(1), counted(counter))
-    counter[] = 0
-    @test only(informationmatrix(fit)) ≈ 1
-    println("Model evaluations for informationmatrix: ", counter[])
-    if proposed
-        @test counter[] == parse(Int, read("parent-evaluations.txt", String)) + 1
-    else
-        write("parent-evaluations.txt", string(counter[]))
+    for link in (true, false)
+        counter = Ref(0)
+        fit = maximum_a_posteriori(StableRNG(1), counted(counter); link)
+        counter[] = 0
+        info = @test_logs min_level=Warn informationmatrix(fit)
+        @test only(info) ≈ 1
+        println("Model evaluations for informationmatrix with link=", link, ": ", counter[])
+        path = "parent-evaluations-$link.txt"
+        if proposed
+            @test counter[] == parse(Int, read(path, String)) + Int(!link)
+        else
+            write(path, string(counter[]))
+        end
     end
 end

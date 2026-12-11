@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/Turing.jl
-          ref: 3860aa758aa45daaba60ef15facf0f67cf188f9a
+          ref: 91fd9ce49a446c7387536c95035a058ec11b2533
           path: proposed
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3

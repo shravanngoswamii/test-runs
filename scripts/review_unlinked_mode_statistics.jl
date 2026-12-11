@@ -51,15 +51,15 @@ end
     )
     warning = r"entries of x .*linked_vec_length.*distribution or one of its components"
     if proposed
-        info = infos (:warn, warning) informationmatrix(pure)
+        info = @test_logs (:warn, warning) informationmatrix(pure)
         @test info ≈ I
         fit = maximum_a_posteriori(
             StableRNG(1), unknowns();
             link=false, initial_params=InitFromParams((left=z, right=z))
         )
-        infos (:warn, r"entries of (left, right|right, left) .*linked_vec_length") informationmatrix(fit)
+        @test_logs (:warn, r"entries of (left, right|right, left) .*linked_vec_length") informationmatrix(fit)
     else
-        info = infos min_level=Warn informationmatrix(pure)
+        info = @test_logs min_level=Warn informationmatrix(pure)
         @test info ≈ I
     end
     for fit in (bare, split, known_product), f in (informationmatrix, vcov, stderror, coeftable)

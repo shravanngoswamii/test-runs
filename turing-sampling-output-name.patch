@@ -1,0 +1,38 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index 2d26f3f84..5f1bc1e55 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -3 +3 @@
+-  - `sample` supports `chain_type=MCMCChains.SamplingChains` to keep structured draws for model evaluation.
++  - `sample` supports `chain_type=MCMCChains.SamplingOutputChains` to keep structured draws for model evaluation.
+diff --git a/ext/TuringMCMCChainsExt.jl b/ext/TuringMCMCChainsExt.jl
+index e8ccda351..c73e6077e 100644
+--- a/ext/TuringMCMCChainsExt.jl
++++ b/ext/TuringMCMCChainsExt.jl
+@@ -10 +10 @@ import Turing.Inference: bundle_smc_samples, post_sample_hook
+-if isdefined(MCMCChains, :SamplingChains)
++if isdefined(MCMCChains, :SamplingOutputChains)
+@@ -16 +16 @@ if isdefined(MCMCChains, :SamplingChains)
+-        ::Type{MCMCChains.SamplingChains};
++        ::Type{MCMCChains.SamplingOutputChains};
+@@ -23 +23 @@ if isdefined(MCMCChains, :SamplingChains)
+-        return MCMCChains.SamplingChains(output)
++        return MCMCChains.SamplingOutputChains(output)
+@@ -27 +27 @@ if isdefined(MCMCChains, :SamplingChains)
+-        chain::MCMCChains.SamplingChains,
++        chain::MCMCChains.SamplingOutputChains,
+diff --git a/test/mcmc/chains.jl b/test/mcmc/chains.jl
+index 453d8abc8..0bd5513a1 100644
+--- a/test/mcmc/chains.jl
++++ b/test/mcmc/chains.jl
+@@ -451,2 +451,2 @@ end
+-if isdefined(MCMCChains, :SamplingChains)
+-    @testset "SamplingChains" begin
++if isdefined(MCMCChains, :SamplingOutputChains)
++    @testset "SamplingOutputChains" begin
+@@ -455 +455 @@ if isdefined(MCMCChains, :SamplingChains)
+-        chain_type = MCMCChains.SamplingChains
++        chain_type = MCMCChains.SamplingOutputChains
+@@ -459 +459 @@ if isdefined(MCMCChains, :SamplingChains)
+-        @test chain isa MCMCChains.SamplingChains
++        @test chain isa MCMCChains.SamplingOutputChains

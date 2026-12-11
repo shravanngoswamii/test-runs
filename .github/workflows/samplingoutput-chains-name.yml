@@ -1,0 +1,76 @@
+name: Check the SamplingOutputChains name
+
+on:
+  push:
+    branches: [sg/check-samplingoutput-chains-name]
+    paths: ['.github/workflows/samplingoutput-chains-name.yml', 'fixtures/mcmcchains-sampling-output-name.jl', 'mcmcchains-sampling-output-name.patch']
+
+permissions:
+  contents: read
+
+jobs:
+  chains:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/MCMCChains.jl
+          ref: 08288dc3be0541342818fb5a422b03f70ef08094
+          path: pkg
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Resolve the example environment
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("pkg"))
+            Pkg.add(PackageSpec(name="AbstractMCMC", version=v"5.18.0"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee resolution.log
+      - name: Check the public name before and after the rename
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env --depwarn=yes fixtures/mcmcchains-sampling-output-name.jl before 2>&1 | tee before.log
+          git -C pkg apply --unidiff-zero ../mcmcchains-sampling-output-name.patch
+          julia --startup-file=no --project=env --depwarn=yes fixtures/mcmcchains-sampling-output-name.jl after 2>&1 | tee after.log
+      - name: Check changed files with the CI formatter
+        if: matrix.julia == '1'
+        shell: bash
+        run: |
+          JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            cd("pkg") do
+                format(["src/MCMCChains.jl", "src/sampling_output.jl", "test/sampling_output_tests.jl"])
+            end
+          '
+          git -C pkg diff --unified=0 > formatted.patch
+          diff -u mcmcchains-sampling-output-name.patch formatted.patch
+      - name: Run the full MCMCChains suite
+        shell: bash
+        run: julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.test(; julia_args=["--depwarn=yes"])' 2>&1 | tee suite.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: mcmcchains-name-${{ matrix.julia }}
+          path: |
+            *.log
+            mcmcchains-sampling-output-name.patch
+            formatted.patch
+            env/Manifest.toml

@@ -1,0 +1,148 @@
+name: Check Turing SamplingOutputChains returns
+
+on:
+  push:
+    branches: [sg/check-samplingoutput-chains-name]
+    paths: ['.github/workflows/turing-sampling-output-name.yml', 'fixtures/turing-sampling-output-name.jl', 'turing-sampling-output-name.patch', 'mcmcchains-sampling-output-name.patch']
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - julia: '1.10.8'
+            chains: '8'
+            group: chains
+          - julia: '1'
+            chains: '8'
+            group: chains
+          - {julia: '1', chains: '8', group: ad}
+          - {julia: '1', chains: '8', group: gibbs}
+          - {julia: '1', chains: '8', group: inference}
+          - {julia: '1', chains: '8', group: rest}
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 828559a3ae71d3c0025bc6fc0065eced147340a7
+          path: deps/Turing
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: shravanngoswamii/MCMCChains.jl
+          ref: 08288dc3be0541342818fb5a422b03f70ef08094
+          path: deps/MCMCChains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: 13dd27f247476ec5f3f276ed69e6ce3e13b6a12c
+          path: deps/DynamicPPL
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: JuliaBayes/FlexiChains.jl
+          ref: 3f1a84d00c8c099557dd324cdc3c02437c3ac659
+          path: deps/FlexiChains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: TuringLang/AdvancedHMC.jl
+          ref: 7127da66e48b465d5be35a3838ff16d9c0f8b0cc
+          path: deps/AdvancedHMC
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: TuringLang/AdvancedMH.jl
+          ref: b5ee2440d14b8369633a0f668c627db4500c749a
+          path: deps/AdvancedMH
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Set up Turing's test project
+        shell: bash
+        run: |
+          git -C deps/Turing apply --unidiff-zero --exclude='ext/*' ../../turing-sampling-output-name.patch
+          if [ "${{ matrix.chains }}" = 8 ]; then
+            git -C deps/MCMCChains apply --unidiff-zero ../../mcmcchains-sampling-output-name.patch
+            for package in DynamicPPL FlexiChains AdvancedHMC AdvancedMH; do
+              sed -i -E 's/^MCMCChains = "([0-9][^"]*)"$/MCMCChains = "\1, 8"/' "deps/$package/Project.toml"
+              git -C "deps/$package" diff 2>&1 | tee -a compat-overrides.log
+            done
+          fi
+          julia --startup-file=no --project=deps/Turing/test -e '
+            using Pkg
+            names = only(ARGS) == "8" ?
+                ("Turing", "MCMCChains", "DynamicPPL", "FlexiChains", "AdvancedHMC", "AdvancedMH") :
+                ("Turing",)
+            Pkg.develop([PackageSpec(path=abspath("deps", name)) for name in names])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' "${{ matrix.chains }}" 2>&1 | tee resolution.log
+      - name: Reproduce the raw sample fallback
+        if: matrix.chains == '8' && matrix.group == 'chains'
+        shell: bash
+        run: |
+          julia --startup-file=no --project=deps/Turing/test --depwarn=yes --check-bounds=yes fixtures/turing-sampling-output-name.jl base 2>&1 | tee base.log
+      - name: Apply Turing's bundling methods
+        run: git -C deps/Turing apply --unidiff-zero --include='ext/*' ../../turing-sampling-output-name.patch
+      - name: Verify explicit returns and diagnostics
+        if: matrix.chains == '8' && matrix.group == 'chains'
+        shell: bash
+        run: |
+          julia --startup-file=no --project=deps/Turing/test --depwarn=yes --check-bounds=yes fixtures/turing-sampling-output-name.jl head 2>&1 | tee head.log
+      - name: Check changed Julia files with the CI formatter
+        if: matrix.chains == '8' && matrix.group == 'chains' && matrix.julia == '1'
+        shell: bash
+        run: |
+          cp deps/Turing/ext/TuringMCMCChainsExt.jl extension-before.jl
+          cp deps/Turing/test/mcmc/chains.jl chains-before.jl
+          JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            @assert pkgversion(JuliaFormatter) == v"1.0.62"
+            cd("deps/Turing") do
+                format(["ext/TuringMCMCChainsExt.jl", "test/mcmc/chains.jl"])
+            end
+          '
+          diff -u extension-before.jl deps/Turing/ext/TuringMCMCChainsExt.jl
+          diff -u chains-before.jl deps/Turing/test/mcmc/chains.jl
+      - name: Run Turing tests
+        shell: bash
+        run: |
+          case "${{ matrix.group }}" in
+            chains) args=(mcmc/chains.jl mcmc/emcee.jl mcmc/particle_mcmc.jl) ;;
+            ad) args=(ad.jl) ;;
+            gibbs) args=(mcmc/gibbs.jl) ;;
+            inference) args=(mcmc/Inference.jl) ;;
+            rest) args=(--skip mcmc/gibbs.jl mcmc/Inference.jl ad.jl) ;;
+          esac
+          julia --startup-file=no --project=deps/Turing/test --depwarn=yes --check-bounds=yes deps/Turing/test/runtests.jl "${args[@]}" 2>&1 | tee suite.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: turing-chains-${{ matrix.chains }}-${{ matrix.group }}-${{ matrix.julia }}
+          path: |
+            *.log
+            *.patch
+            deps/Turing/test/Manifest.toml

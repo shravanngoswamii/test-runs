@@ -13,7 +13,7 @@ index 98c3b68..3a8527f 100644
 -    export SamplingChains
 +    export SamplingOutputChains
 diff --git a/src/sampling_output.jl b/src/sampling_output.jl
-index ebe265c..48ebdfc 100644
+index ebe265c..f44290b 100644
 --- a/src/sampling_output.jl
 +++ b/src/sampling_output.jl
 @@ -4 +4 @@ using AbstractMCMC: SamplingOutput
@@ -44,15 +44,16 @@ index ebe265c..48ebdfc 100644
 @@ -45 +46 @@ function Base.getindex(
 -    return SamplingChains(chain.output[draws, runs])
 +    return SamplingOutputChains(chain.output[draws, runs])
-@@ -48 +49,3 @@ end
+@@ -48 +49,4 @@ end
 -function AbstractMCMC.chainscat(chain::SamplingChains, chains::SamplingChains...)
 +function AbstractMCMC.chainscat(
-+    chain::SamplingOutputChains, chains::SamplingOutputChains...
++    chain::SamplingOutputChains,
++    chains::SamplingOutputChains...,
 +)
-@@ -50 +53 @@ function AbstractMCMC.chainscat(chain::SamplingChains, chains::SamplingChains...
+@@ -50 +54 @@ function AbstractMCMC.chainscat(chain::SamplingChains, chains::SamplingChains...
 -    return SamplingChains(AbstractMCMC.chainscat(chain.output, outputs...))
 +    return SamplingOutputChains(AbstractMCMC.chainscat(chain.output, outputs...))
-@@ -53 +56 @@ end
+@@ -53 +57 @@ end
 -AbstractMCMC.chainsstack(chains::AbstractVector{<:SamplingChains}) =
 +AbstractMCMC.chainsstack(chains::AbstractVector{<:SamplingOutputChains}) =
 diff --git a/test/sampling_output_tests.jl b/test/sampling_output_tests.jl

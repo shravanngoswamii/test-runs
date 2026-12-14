@@ -1,0 +1,84 @@
+name: Compare Turing chain workflows
+
+on:
+  push:
+    branches: [sg/check-chain-default-workflow]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+      GKSwstype: '100'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 22f6bcac9cd62648abad567478c096a66558b035
+          path: deps/Turing
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: 13dd27f247476ec5f3f276ed69e6ce3e13b6a12c
+          path: deps/DynamicPPL
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: JuliaBayes/FlexiChains.jl
+          ref: 3f1a84d00c8c099557dd324cdc3c02437c3ac659
+          path: deps/FlexiChains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/AdvancedHMC.jl
+          ref: 7127da66e48b465d5be35a3838ff16d9c0f8b0cc
+          path: deps/AdvancedHMC
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/AdvancedMH.jl
+          ref: b5ee2440d14b8369633a0f668c627db4500c749a
+          path: deps/AdvancedMH
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.13.5'
+      - uses: julia-actions/cache@v3
+      - name: Resolve the feature stack and plotting packages
+        shell: bash
+        run: |
+          for package in DynamicPPL FlexiChains AdvancedHMC AdvancedMH; do
+            sed -i -E 's/^MCMCChains = "([0-9][^"]*)"$/MCMCChains = "\1, 8"/' "deps/$package/Project.toml"
+            git -C "deps/$package" diff
+          done
+          julia --startup-file=no --project=review -e '
+            using Pkg
+            names = ("Turing", "DynamicPPL", "FlexiChains", "AdvancedHMC", "AdvancedMH")
+            Pkg.develop([PackageSpec(path=abspath("deps", name)) for name in names])
+            Pkg.add([PackageSpec(name="MCMCChains", version=v"8.1.0"),
+                     PackageSpec(name="StatsPlots", version="0.15"),
+                     PackageSpec(name="CairoMakie", version="0.15")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee resolution.log
+      - name: Compare the terminal, plotting and model APIs
+        shell: bash
+        run: |
+          julia --startup-file=no --project=review --depwarn=yes fixtures/turing-chain-default-workflow.jl 2>&1 | tee comparison.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: chain-default-comparison
+          path: |
+            *.log
+            review/Manifest.toml
+            *.svg

@@ -1,9 +1,9 @@
-name: Check Turing SamplingOutputChains returns
+name: Check SamplingOutputChains on current Turing main
 
 on:
   push:
-    branches: [sg/check-samplingoutput-chains-example]
-    paths: ['.github/workflows/turing-sampling-output-name.yml', 'fixtures/turing-sampling-output-name.jl', 'turing-sampling-output-name.patch', 'mcmcchains-sampling-output-name.patch']
+    branches: [sg/recheck-samplingoutput-chains]
+    paths: ['.github/workflows/turing-sampling-output-name.yml', 'fixtures/turing-sampling-output-name.jl', 'turing-sampling-output-name.patch']
 
 permissions:
   contents: read
@@ -22,6 +22,10 @@ jobs:
           - julia: '1'
             chains: '8'
             group: chains
+          - {julia: '1', chains: '8', group: ad}
+          - {julia: '1', chains: '8', group: gibbs}
+          - {julia: '1', chains: '8', group: inference}
+          - {julia: '1', chains: '8', group: rest}
     env:
       JULIA_PKG_PRECOMPILE_AUTO: '0'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
@@ -33,15 +37,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/Turing.jl
-          ref: 828559a3ae71d3c0025bc6fc0065eced147340a7
+          ref: 85770380ed2b7d11fa0be183236c2dc51a32aae8
           path: deps/Turing
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: matrix.chains == '8'
-        with:
-          repository: shravanngoswamii/MCMCChains.jl
-          ref: 08288dc3be0541342818fb5a422b03f70ef08094
-          path: deps/MCMCChains
           persist-credentials: false
       - uses: actions/checkout@v7
         if: matrix.chains == '8'
@@ -80,7 +77,7 @@ jobs:
         run: |
           git -C deps/Turing apply --unidiff-zero --exclude='ext/*' ../../turing-sampling-output-name.patch
           if [ "${{ matrix.chains }}" = 8 ]; then
-            git -C deps/MCMCChains apply --unidiff-zero ../../mcmcchains-sampling-output-name.patch
+            sed -i '/^\[compat\]/,$s/^MCMCChains = .*/MCMCChains = "=8.1.0"/' deps/Turing/test/Project.toml
             for package in DynamicPPL FlexiChains AdvancedHMC AdvancedMH; do
               sed -i -E 's/^MCMCChains = "([0-9][^"]*)"$/MCMCChains = "\1, 8"/' "deps/$package/Project.toml"
               git -C "deps/$package" diff 2>&1 | tee -a compat-overrides.log
@@ -89,10 +86,12 @@ jobs:
           julia --startup-file=no --project=deps/Turing/test -e '
             using Pkg
             names = only(ARGS) == "8" ?
-                ("Turing", "MCMCChains", "DynamicPPL", "FlexiChains", "AdvancedHMC", "AdvancedMH") :
+                ("Turing", "DynamicPPL", "FlexiChains", "AdvancedHMC", "AdvancedMH") :
                 ("Turing",)
             Pkg.develop([PackageSpec(path=abspath("deps", name)) for name in names])
             Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+            chains = only(info for info in values(Pkg.dependencies()) if info.name == "MCMCChains")
+            @assert chains.version == v"8.1.0"
           ' "${{ matrix.chains }}" 2>&1 | tee resolution.log
       - name: Reproduce the raw sample fallback
         if: matrix.chains == '8' && matrix.group == 'chains'
@@ -142,3 +141,56 @@ jobs:
             *.log
             *.patch
             deps/Turing/test/Manifest.toml
+  registry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 85770380ed2b7d11fa0be183236c2dc51a32aae8
+          path: Turing
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Check the registered MCMCChains release without compat overrides
+        shell: bash
+        run: |
+          git -C Turing apply --unidiff-zero ../turing-sampling-output-name.patch
+          julia --startup-file=no --project=registry-env -e '
+            using Pkg
+            Pkg.develop(path=abspath("Turing"))
+            try
+                Pkg.add(PackageSpec(name="MCMCChains", version=v"8.1.0"))
+                println("MCMCChains 8.1.0 resolves with released dependencies")
+            catch err
+                message = sprint(showerror, err)
+                occursin("Unsatisfiable requirements detected", message) || rethrow()
+                println(message)
+                write("registry-blocked.txt", message)
+            end
+          ' 2>&1 | tee registry.log
+          if [ ! -f registry-blocked.txt ]; then
+            julia --startup-file=no --project=registry-env -e '
+              using Turing, MCMCChains
+              @model demo() = x ~ Normal()
+              chain = sample(demo(), MH(), MCMCSerial(), 4, 2; chain_type=MCMCChains.SamplingOutputChains)
+              @assert chain isa MCMCChains.SamplingOutputChains
+              @assert size(chain) == (4, 2)
+            ' 2>&1 | tee released-example.log
+          fi
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: released-compatibility
+          path: |
+            *.log
+            registry-blocked.txt
+            registry-env/Manifest.toml

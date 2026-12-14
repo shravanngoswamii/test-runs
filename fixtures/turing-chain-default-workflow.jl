@@ -1,11 +1,12 @@
 using Turing
 import FlexiChains, MCMCChains
+using LinearAlgebra: I
 using Random: Xoshiro
 using Test
 
 @model function commute(recorded_minutes)
     usual_minutes ~ Normal(30, 5)
-    day_effects ~ MvNormal(zeros(2), [1.0, 1.0])
+    day_effects ~ MvNormal(zeros(2), I)
     recorded_minutes ~ Normal(usual_minutes + first(day_effects), 3)
     return usual_minutes + first(day_effects)
 end
@@ -78,7 +79,8 @@ terminal("MCMCChains.Chains summary statistics", MCMCChains.summarystats(numeric
 terminal("MCMCChains.Chains quantiles", MCMCChains.quantile(numeric))
 
 flexi = convert(VNChain, structured.output)
-@test flexi[USUAL] == current[USUAL]
+@test Array(flexi[USUAL]) == Array(current[USUAL])
+@test collect(FlexiChains.iter_indices(flexi)) == collect(1:150)
 println("Iterations before/after conversion to VNChain: ",
     first(range(structured)), ":", last(range(structured)), " -> ",
     first(FlexiChains.iter_indices(flexi)), ":", last(FlexiChains.iter_indices(flexi)))

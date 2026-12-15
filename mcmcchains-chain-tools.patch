@@ -8,21 +8,25 @@ index 41d22aa..9309a29 100644
 +- `SamplingOutputChains` supports `describe`, `summarystats`, `quantile` and the StatsPlots `plot` and `cornerplot` recipes.
 +
 diff --git a/ext/MCMCChainsStatsPlotsExt.jl b/ext/MCMCChainsStatsPlotsExt.jl
-index efefdc1..5401fa3 100644
+index efefdc1..2b9e8d8 100644
 --- a/ext/MCMCChainsStatsPlotsExt.jl
 +++ b/ext/MCMCChainsStatsPlotsExt.jl
-@@ -58,0 +59,9 @@ end
+@@ -58,0 +59,13 @@ end
 +if isdefined(MCMCChains, :SamplingOutputChains)
 +    StatsPlots.cornerplot(chain::SamplingOutputChains, args...; kwargs...) =
 +        StatsPlots.cornerplot(Chains(chain), args...; kwargs...)
 +    StatsPlots.cornerplot!(chain::SamplingOutputChains, args...; kwargs...) =
 +        StatsPlots.cornerplot!(Chains(chain), args...; kwargs...)
-+    StatsPlots.cornerplot!(p::StatsPlots.Plots.Plot, chain::SamplingOutputChains, args...; kwargs...) =
-+        StatsPlots.cornerplot!(p, Chains(chain), args...; kwargs...)
++    StatsPlots.cornerplot!(
++        p::StatsPlots.Plots.Plot,
++        chain::SamplingOutputChains,
++        args...;
++        kwargs...,
++    ) = StatsPlots.cornerplot!(p, Chains(chain), args...; kwargs...)
 +end
 +
 diff --git a/src/sampling_output.jl b/src/sampling_output.jl
-index f44290b..ced439f 100644
+index f44290b..2bdb871 100644
 --- a/src/sampling_output.jl
 +++ b/src/sampling_output.jl
 @@ -14,0 +15,5 @@ Use `AbstractMCMC.chainscat` to combine chains with matching iteration numbers.
@@ -31,11 +35,11 @@ index f44290b..ced439f 100644
 +using `Chains(chain)`. Named tuple draws support real values, missing values and
 +fixed-length vectors of them. Other draw types use their conversion to `Chains`.
 +
-@@ -58,0 +64,40 @@ AbstractMCMC.chainsstack(chains::AbstractVector{<:SamplingOutputChains}) =
+@@ -58,0 +64,42 @@ AbstractMCMC.chainsstack(chains::AbstractVector{<:SamplingOutputChains}) =
 +
 +function Base.show(io::IO, ::MIME"text/plain", chain::SamplingOutputChains)
-+    println(io, "SamplingOutputChains (", size(chain, 1), " draws per chain, ",
-+        size(chain, 2), " chains)")
++    niter, nchains = size(chain)
++    println(io, "SamplingOutputChains ($niter draws per chain, $nchains chains)")
 +    print(io, "Iterations: ")
 +    show(IOContext(io, :limit => true), range(chain))
 +    print(io, "\nUse `describe(chain)` for summary statistics and quantiles.")
@@ -57,14 +61,16 @@ index f44290b..ced439f 100644
 +        stop_time = map(s -> ismissing(s) ? missing : s.stop, stats),
 +    )
 +    empty_chain = Chains(
-+        Array{Union{}}(undef, niter, 0, nchains), Symbol[];
++        Array{Union{}}(undef, niter, 0, nchains),
++        Symbol[];
 +        iterations = Int.(output.iterations),
 +        info,
 +    )
 +    return hcat(empty_chain, output.samples)
 +end
 +
-+summarystats(chain::SamplingOutputChains; kwargs...) = summarystats(Chains(chain); kwargs...)
++summarystats(chain::SamplingOutputChains; kwargs...) =
++    summarystats(Chains(chain); kwargs...)
 +quantile(chain::SamplingOutputChains; kwargs...) = quantile(Chains(chain); kwargs...)
 +DataAPI.describe(io::IO, chain::SamplingOutputChains; kwargs...) =
 +    DataAPI.describe(io, Chains(chain); kwargs...)
@@ -73,18 +79,19 @@ index f44290b..ced439f 100644
 +
 +@recipe f(chain::SamplingOutputChains, parameters = Int[]) = Chains(chain), parameters
 diff --git a/test/sampling_output_tests.jl b/test/sampling_output_tests.jl
-index f106688..4a3c72d 100644
+index f106688..7a19f00 100644
 --- a/test/sampling_output_tests.jl
 +++ b/test/sampling_output_tests.jl
 @@ -1,0 +2 @@ import AbstractMCMC
 +import StatsPlots
-@@ -16,0 +18,9 @@ import AbstractMCMC
+@@ -16,0 +18,10 @@ import AbstractMCMC
 +
-+        draws = [(x = Float64(i + j),) for i = 1:12, j = 1:2]
-+        chain = SamplingOutputChains(AbstractMCMC.SamplingOutput(draws; iterations = 3:2:25))
-+        rows = [1, 2, 4, 7, 9, 10]
++        draws = [(x = Float64(i + j),) for i = 1:20, j = 1:2]
++        chain =
++            SamplingOutputChains(AbstractMCMC.SamplingOutput(draws; iterations = 3:2:41))
++        rows = [1; 2:2:20]
 +        selected = chain[rows, 2]
 +        @test summarystats(selected).nt.mean == [mean(getproperty.(draws[rows, 2], :x))]
-+        @test occursin("6 draws per chain", sprint(show, MIME"text/plain"(), selected))
++        @test occursin("11 draws per chain", sprint(show, MIME"text/plain"(), selected))
 +        trace = StatsPlots.plot(selected, :x; seriestype = :traceplot)
-+        @test first(trace.series_list)[:x] == [3, 5, 9, 15, 19, 21]
++        @test first(trace.series_list)[:x] == (3:2:41)[rows]

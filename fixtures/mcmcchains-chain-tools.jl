@@ -44,8 +44,12 @@ end
         @test_throws MethodError StatsPlots.cornerplot(chosen)
         StatsPlots.savefig(StatsPlots.plot(legacy), "before.svg")
     else
-        @test MCMCChains.summarystats(named).nt ==
-            MCMCChains.summarystats(Chains(reshape(getproperty.(values, :x), 100, 1, 2), [:x])).nt
+        reference = Chains(reshape(getproperty.(values, :x), 100, 1, 2), [:x])
+        @test isequal(MCMCChains.summarystats(named).nt, MCMCChains.summarystats(reference).nt)
+        mixed_draws = [(x = [i, missing], y = j) for i = 1:20, j = 1:2]
+        mixed = Chains(SamplingOutputChains(SamplingOutput(mixed_draws)))
+        @test names(mixed) == [Symbol("x[1]"), Symbol("x[2]"), :y]
+        @test isequal(Array(mixed[:, Symbol("x[2]"), :]), fill(missing, 20, 2))
         @test isequal(MCMCChains.summarystats(chosen).nt, MCMCChains.summarystats(legacy).nt)
         @test MCMCChains.quantile(chosen; q=[0.05, 0.5, 0.95]).nt ==
             MCMCChains.quantile(legacy; q=[0.05, 0.5, 0.95]).nt
@@ -65,7 +69,7 @@ end
         @test StatsPlots.cornerplot!(chosen) === corner
         StatsPlots.savefig(StatsPlots.plot(chosen), "after.svg")
 
-        shared = named[[1, 3, 5, 7, 9, 11], :]
+        shared = named[1:2:21, :]
         baseline = MCMCChains.summarystats(shared).nt.mean[1]
         values[1, 1] = (x=1000.0,)
         @test MCMCChains.summarystats(shared).nt.mean[1] > baseline

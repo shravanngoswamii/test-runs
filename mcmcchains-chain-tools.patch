@@ -79,12 +79,12 @@ index f44290b..2bdb871 100644
 +
 +@recipe f(chain::SamplingOutputChains, parameters = Int[]) = Chains(chain), parameters
 diff --git a/test/sampling_output_tests.jl b/test/sampling_output_tests.jl
-index f106688..7a19f00 100644
+index f106688..6e8461e 100644
 --- a/test/sampling_output_tests.jl
 +++ b/test/sampling_output_tests.jl
 @@ -1,0 +2 @@ import AbstractMCMC
 +import StatsPlots
-@@ -16,0 +18,10 @@ import AbstractMCMC
+@@ -16,0 +18,22 @@ import AbstractMCMC
 +
 +        draws = [(x = Float64(i + j),) for i = 1:20, j = 1:2]
 +        chain =
@@ -95,3 +95,15 @@ index f106688..7a19f00 100644
 +        @test occursin("11 draws per chain", sprint(show, MIME"text/plain"(), selected))
 +        trace = StatsPlots.plot(selected, :x; seriestype = :traceplot)
 +        @test first(trace.series_list)[:x] == (3:2:41)[rows]
++        numeric = Chains(selected)
++        @test quantile(selected; q = [0.5]).nt == quantile(numeric; q = [0.5]).nt
++        mktemp() do _, io
++            redirect_stdout(() -> describe(selected; digits = 2), io)
++            seekstart(io)
++            @test read(io, String) == sprint(buffer -> describe(buffer, numeric; digits = 2))
++        end
++
++        corner = StatsPlots.cornerplot(selected)
++        @test !isempty(corner.series_list)
++        @test StatsPlots.cornerplot!(corner, selected) === corner
++        @test StatsPlots.cornerplot!(selected) === corner

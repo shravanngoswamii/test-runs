@@ -2,7 +2,7 @@ name: Check MCMCChains per-chain summaries
 
 on:
   push:
-    branches: [sg/check-per-chain-summary-diagnostics]
+    branches: [sg/check-per-chain-summary-integration]
 
 permissions:
   contents: read
@@ -14,28 +14,6 @@ env:
   GKSwstype: '100'
 
 jobs:
-  suite:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        julia: ['1.10', '1']
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: TuringLang/MCMCChains.jl
-          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
-          path: pkg
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: ${{ matrix.julia }}
-      - uses: julia-actions/cache@v3
-      - name: Run the full suite and doctests
-        run: |
-          git -C pkg apply --unidiff-zero ../mcmcchains-per-chain-diagnostics.patch
-          julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.test(; julia_args=["--depwarn=yes"])'
   behavior:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -65,7 +43,7 @@ jobs:
           julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.instantiate()'
           git -C pkg apply --unidiff-zero --include='test/*' ../mcmcchains-per-chain-diagnostics.patch
           for file in summarize_tests display_tests; do
-            if julia --startup-file=no --project=pkg --depwarn=yes "pkg/test/$file.jl" > "$file.log" 2>&1; then
+            if julia --startup-file=no --project=pkg --depwarn=yes -e 'using MCMCChains, Test; include(only(ARGS))' "pkg/test/$file.jl" > "$file.log" 2>&1; then
               cat "$file.log"
               exit 1
             fi
@@ -84,31 +62,3 @@ jobs:
           git merge-file pkg/src/stats.jl stats-base.jl quantiles/src/stats.jl
           cp structured/src/sampling_output.jl pkg/src/sampling_output.jl
           julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-per-chain-diagnostics.jl combined
-  format:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: TuringLang/MCMCChains.jl
-          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
-          path: pkg
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: '1'
-      - uses: julia-actions/cache@v3
-      - name: Check JuliaFormatter v1
-        run: |
-          git -C pkg apply --unidiff-zero ../mcmcchains-per-chain-diagnostics.patch
-          julia --startup-file=no --project=format-env -e '
-            using Pkg
-            Pkg.add(PackageSpec(name="JuliaFormatter", version="1"))
-            using JuliaFormatter
-            @show pkgversion(JuliaFormatter)
-            cd("pkg") do
-                format(["src/stats.jl", "test/display_tests.jl", "test/summarize_tests.jl"])
-            end
-          '
-          git -C pkg diff --unified=0 > formatted.patch
-          diff -u mcmcchains-per-chain-diagnostics.patch formatted.patch

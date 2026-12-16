@@ -15,7 +15,7 @@ for (i, table) in enumerate(separate)
 end
 
 function terminal(c; kwargs...)
-    return sprint(describe, c; context=:displaysize => (24, 140), kwargs...)
+    return sprint(io -> describe(io, c; kwargs...); context=:displaysize => (24, 140))
 end
 
 output = terminal(runs; append_chains=false)

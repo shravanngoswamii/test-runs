@@ -1,0 +1,72 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index 41d22aa..411c6b8 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -2,0 +3,4 @@
++## 8.1.1
++
++- `summarystats` accepts `q` to show posterior quantiles and diagnostics in the same table.
++
+diff --git a/docs/src/summarize.md b/docs/src/summarize.md
+index 9f12171..f9e3009 100644
+--- a/docs/src/summarize.md
++++ b/docs/src/summarize.md
+@@ -2,0 +3,9 @@
++Use `summarystats` with `q` to show posterior estimates, quantiles and convergence
++diagnostics in one table. For the median and a 95% equal-tailed credible interval:
++
++```@example summary
++using MCMCChains, Random
++chain = Chains(randn(Xoshiro(42), 500, 2, 4), [:a, :b])
++summarystats(chain; q = [0.025, 0.5, 0.975])
++```
++
+diff --git a/src/stats.jl b/src/stats.jl
+index 58fc960..01f38b6 100644
+--- a/src/stats.jl
++++ b/src/stats.jl
+@@ -287,7 +287 @@ function quantile(
+-    # compute quantiles
+-    funs = Function[]
+-    func_names = @. Symbol(100 * q, :%)
+-    for i in q
+-        push!(funs, x -> quantile(cskip(x), i))
+-    end
+-
++    funs, func_names = _quantile_summary(q)
+@@ -303,0 +298,5 @@ end
++function _quantile_summary(q)
++    funs = [x -> quantile(cskip(x), p) for p in q]
++    func_names = @. Symbol(100 * q, :%)
++    return funs, func_names
++end
+@@ -309 +308,2 @@ end
+-        append_chains= true,
++        append_chains = true,
++        q = Float64[],
+@@ -316,0 +317,2 @@ sample size, and ``\\widehat{R}`` diagnostic for each parameter in the chain.
++Pass quantile probabilities as `q`, such as `q = [0.025, 0.5, 0.975]` for the median and
++the bounds of a 95% equal-tailed credible interval.
+@@ -326,0 +329 @@ function summarystats(
++    q::AbstractVector = Float64[],
+@@ -332,3 +335,3 @@ function summarystats(
+-    # Store everything.
+-    funs = [mean ∘ cskip, std ∘ cskip]
+-    func_names = [:mean, :std]
++    quantile_funs, quantile_names = _quantile_summary(q)
++    funs = [mean ∘ cskip, std ∘ cskip, quantile_funs...]
++    func_names = [:mean, :std, quantile_names...]
+diff --git a/test/summary_stats_tests.jl b/test/summary_stats_tests.jl
+index 58c0d52..309e86a 100644
+--- a/test/summary_stats_tests.jl
++++ b/test/summary_stats_tests.jl
+@@ -11,0 +12,9 @@ using AxisArrays: Axis, AxisArray
++    @testset "summary quantiles" begin
++        q = [0.025, 0.5, 0.975]
++        summary = summarystats(chn; q)
++        quantiles = quantile(chn; q)
++        for col in names(quantiles)[2:end]
++            @test summary.nt[col] == quantiles.nt[col]
++        end
++    end
++

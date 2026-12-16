@@ -107,7 +107,7 @@ jobs:
             using JuliaFormatter
             @show pkgversion(JuliaFormatter)
             cd("pkg") do
-                format(["src/stats.jl", "test/display_tests.jl", "test/summarize_tests.jl"])
+                format(["src/stats.jl", "src/summarize.jl", "test/display_tests.jl", "test/summarize_tests.jl"])
             end
           '
           git -C pkg diff --unified=0 > formatted.patch

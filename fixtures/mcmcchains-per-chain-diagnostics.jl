@@ -23,7 +23,7 @@ mode = only(ARGS)
 if mode == "base"
     @test all(table -> table[:x, :rhat] == combined[:x, :rhat], separate)
     @test any(i -> separate[i][:x, :rhat] != independent[i][:x, :rhat], eachindex(separate))
-    @test count("ess_tail", output) == count("50.0%", output) == 0
+    @test count("ess_tail", output) == count("50.0%", output) == 1
 else
     @test isequal(map(s -> s.nt, separate), map(s -> s.nt, independent))
     @test count("ess_tail", output) == count("50.0%", output) == 2

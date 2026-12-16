@@ -9,7 +9,7 @@ index 41d22aa..4955ade 100644
 +- `describe` with `append_chains=false` prints the values in each chain's summary and quantile tables.
 +
 diff --git a/src/stats.jl b/src/stats.jl
-index 58fc960..d832302 100644
+index 58fc960..26b31af 100644
 --- a/src/stats.jl
 +++ b/src/stats.jl
 @@ -201,0 +202 @@ Print chain metadata, summary statistics, and quantiles. Use `describe(chains)`
@@ -60,26 +60,50 @@ index 58fc960..d832302 100644
 +end
 +
 +function _summarystats(_chains, funs, func_names; autocov_method, maxlag, name)
-@@ -396 +422,0 @@ function summarystats(
+@@ -392,9 +419,2 @@ function summarystats(
+-    summary_df = summarize(
+-        _chains,
+-        funs...;
+-        func_names,
 -        append_chains,
+-        additional_df,
+-        name,
+-        sections = nothing,
+-    )
++    summary_df =
++        summarize(_chains, funs...; func_names, additional_df, name, sections = nothing)
+diff --git a/src/summarize.jl b/src/summarize.jl
+index 681b091..a2578b8 100644
+--- a/src/summarize.jl
++++ b/src/summarize.jl
+@@ -141,5 +141,2 @@ end
+-function Base.convert(
+-    ::Type{Array},
+-    cs::Vector{ChainDataFrame{NamedTuple{K,V}}},
+-) where {K,V}
+-    T = promote_eltype_tuple_type(Base.tuple_type_tail(V))
++function Base.convert(::Type{Array}, cs::Vector{<:ChainDataFrame})
++    T = mapreduce(c -> promote_eltype_namedtuple_tail(c.nt), promote_type, cs)
 diff --git a/test/display_tests.jl b/test/display_tests.jl
-index 697fad3..f8d90d9 100644
+index 697fad3..3622b8a 100644
 --- a/test/display_tests.jl
 +++ b/test/display_tests.jl
-@@ -7 +7,2 @@
+@@ -7 +7,4 @@
 -        output = context_digits === nothing ? io : IOContext(io, :digits => context_digits)
 +        context = IOContext(io, :displaysize => (24, 120))
-+        output = context_digits === nothing ? context : IOContext(context, :digits => context_digits)
-@@ -10,0 +12,2 @@
++        output =
++            context_digits === nothing ? context :
++            IOContext(context, :digits => context_digits)
+@@ -10,0 +14,2 @@
 +    per_chain = render(append_chains = false)
 +    @test count("ess_tail", per_chain) == count("50.0%", per_chain) == 2
 diff --git a/test/summarize_tests.jl b/test/summarize_tests.jl
-index f9b67b0..0f1d405 100644
+index f9b67b0..810cb6e 100644
 --- a/test/summarize_tests.jl
 +++ b/test/summarize_tests.jl
 @@ -2,0 +3 @@ using Statistics: std
 +using Random: Xoshiro
-@@ -67,0 +69,9 @@ end
+@@ -67,0 +69,16 @@ end
 +@testset "per-chain summary diagnostics" begin
 +    rng = Xoshiro(42)
 +    c1 = Chains(randn(rng, 128), [:a]; info = (start_time = 0.0, stop_time = 1.0))
@@ -87,5 +111,12 @@ index f9b67b0..0f1d405 100644
 +    selected = chainscat(c1, c2)[:, :, [2, 1]]
 +    summaries = summarystats(selected; append_chains = false)
 +    @test isequal(map(s -> s.nt, summaries), [summarystats(c2).nt, summarystats(c1).nt])
++
++    partly_timed = chainscat(c1, setinfo(c2, (;)))
++    timed_summaries = summarystats(partly_timed; append_chains = false)
++    @test isequal(
++        vec(convert(Array, timed_summaries)[:, end, :]),
++        [summaries[2][:a, :ess_per_sec], missing],
++    )
 +end
 +

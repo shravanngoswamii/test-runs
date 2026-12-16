@@ -75,7 +75,7 @@ jobs:
         run: |
           julia --startup-file=no --project=flex-env -e 'using Pkg; Pkg.add(PackageSpec(name="FlexiChains", version=v"0.7.5"))'
           julia --startup-file=no --project=flex-env fixtures/mcmcchains-summary-quantiles.jl flexi
-          python -m pip install arviz-stats arviz-base numpyro pandas
+          python -m pip install 'arviz-stats[xarray]==1.3.3' 'numpyro==0.22.0' pandas
           python fixtures/mcmcchains-summary-python.py
   format-and-docs:
     if: github.ref_name == 'sg/check-summary-quantiles'

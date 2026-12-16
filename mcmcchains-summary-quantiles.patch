@@ -8,17 +8,18 @@ index 41d22aa..411c6b8 100644
 +- `summarystats` accepts `q` to show posterior quantiles and diagnostics in the same table.
 +
 diff --git a/docs/src/summarize.md b/docs/src/summarize.md
-index 9f12171..f9e3009 100644
+index 9f12171..b546f23 100644
 --- a/docs/src/summarize.md
 +++ b/docs/src/summarize.md
-@@ -2,0 +3,9 @@
+@@ -2,0 +3,10 @@
 +Use `summarystats` with `q` to show posterior estimates, quantiles and convergence
 +diagnostics in one table. For the median and a 95% equal-tailed credible interval:
 +
 +```@example summary
 +using MCMCChains, Random
 +chain = Chains(randn(Xoshiro(42), 500, 2, 4), [:a, :b])
-+summarystats(chain; q = [0.025, 0.5, 0.975])
++stats = summarystats(chain; q = [0.025, 0.5, 0.975])
++show(IOContext(stdout, :displaysize => (24, 140)), MIME"text/plain"(), stats) # hide
 +```
 +
 diff --git a/src/stats.jl b/src/stats.jl

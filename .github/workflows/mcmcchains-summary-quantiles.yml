@@ -2,7 +2,7 @@ name: Check MCMCChains summary quantiles
 
 on:
   push:
-    branches: [sg/check-summary-quantiles]
+    branches: [sg/check-summary-quantiles-docs]
 
 permissions:
   contents: read
@@ -14,64 +14,6 @@ env:
   GKSwstype: '100'
 
 jobs:
-  julia:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        julia: ['1.10', '1']
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: TuringLang/MCMCChains.jl
-          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
-          path: pkg
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: ${{ matrix.julia }}
-      - uses: julia-actions/cache@v3
-      - name: Test the proposed change
-        run: |
-          git -C pkg apply --unidiff-zero ../mcmcchains-summary-quantiles.patch
-          julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.test(; julia_args=["--depwarn=yes"])'
-  comparison:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: TuringLang/MCMCChains.jl
-          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
-          path: pkg
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: '1'
-      - uses: julia-actions/cache@v3
-      - name: Check the new assertion and summarize the same draws on base
-        run: |
-          git -C pkg apply --unidiff-zero --include='test/summary_stats_tests.jl' ../mcmcchains-summary-quantiles.patch
-          julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.instantiate()'
-          if julia --startup-file=no --project=pkg --depwarn=yes pkg/test/summary_stats_tests.jl > base.log 2>&1; then
-            cat base.log
-            exit 1
-          fi
-          cat base.log
-          grep -F '2.5%' base.log
-          julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-summary-quantiles.jl base
-      - name: Check the combined table and the PR example
-        run: |
-          git -C pkg restore test/summary_stats_tests.jl
-          git -C pkg apply --unidiff-zero ../mcmcchains-summary-quantiles.patch
-          julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-summary-quantiles.jl head
-      - name: Print FlexiChains and NumPyro and ArviZ results
-        run: |
-          julia --startup-file=no --project=flex-env -e 'using Pkg; Pkg.add(PackageSpec(name="FlexiChains", version=v"0.7.5"))'
-          julia --startup-file=no --project=flex-env fixtures/mcmcchains-summary-quantiles.jl flexi
-          python -m pip install arviz-stats arviz-base numpyro pandas
-          python fixtures/mcmcchains-summary-python.py
   format-and-docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -107,4 +49,4 @@ jobs:
             Pkg.develop(path=abspath("pkg"))
             include("pkg/docs/make.jl")
           '
-          grep -F '97.5%' pkg/docs/build/summarize/index.html
+          grep -E '2\.5%.*97\.5%.*ess_tail.*rhat' pkg/docs/build/summarize/index.html

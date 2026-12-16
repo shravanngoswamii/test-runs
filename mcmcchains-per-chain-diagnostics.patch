@@ -9,7 +9,7 @@ index 41d22aa..4955ade 100644
 +- `describe` with `append_chains=false` prints the values in each chain's summary and quantile tables.
 +
 diff --git a/src/stats.jl b/src/stats.jl
-index 58fc960..e0f6204 100644
+index 58fc960..d832302 100644
 --- a/src/stats.jl
 +++ b/src/stats.jl
 @@ -201,0 +202 @@ Print chain metadata, summary statistics, and quantiles. Use `describe(chains)`
@@ -21,21 +21,22 @@ index 58fc960..e0f6204 100644
 +    _print_summary(io, summarystats(chains; etype = etype, kwargs...))
 +    return _print_summary(io, quantile(chains; q = q, kwargs...))
 +end
-@@ -224,3 +225,5 @@ function DataAPI.describe(
+@@ -224,3 +225,6 @@ function DataAPI.describe(
 -    qs = quantile(chains; q = q, kwargs...)
 -    println(io)
 -    show(io, MIME("text/plain"), qs)
 +function _print_summary(io, tables)
-+    for table in tables isa ChainDataFrame ? (tables,) : tables
++    summaries = tables isa ChainDataFrame ? (tables,) : tables
++    for table in summaries
 +        println(io)
 +        show(io, MIME"text/plain"(), table)
 +    end
-@@ -318,2 +321,2 @@ sample size, and ``\\widehat{R}`` diagnostic for each parameter in the chain.
+@@ -318,2 +322,2 @@ sample size, and ``\\widehat{R}`` diagnostic for each parameter in the chain.
 -Setting `append_chains=false` will return a vector of dataframes containing the summary
 -statistics for each chain.
 +Set `append_chains=false` to return a table for each chain. Its split R-hat compares
 +segments of that chain. ESS per second uses the chain's own timing data when available.
-@@ -338,0 +342,23 @@ function summarystats(
+@@ -338,0 +343,23 @@ function summarystats(
 +    if append_chains
 +        return _summarystats(_chains, funs, func_names; autocov_method, maxlag, name)
 +    end
@@ -59,13 +60,17 @@ index 58fc960..e0f6204 100644
 +end
 +
 +function _summarystats(_chains, funs, func_names; autocov_method, maxlag, name)
-@@ -396 +421,0 @@ function summarystats(
+@@ -396 +422,0 @@ function summarystats(
 -        append_chains,
 diff --git a/test/display_tests.jl b/test/display_tests.jl
-index 697fad3..4c3cc06 100644
+index 697fad3..f8d90d9 100644
 --- a/test/display_tests.jl
 +++ b/test/display_tests.jl
-@@ -10,0 +11,2 @@
+@@ -7 +7,2 @@
+-        output = context_digits === nothing ? io : IOContext(io, :digits => context_digits)
++        context = IOContext(io, :displaysize => (24, 120))
++        output = context_digits === nothing ? context : IOContext(context, :digits => context_digits)
+@@ -10,0 +12,2 @@
 +    per_chain = render(append_chains = false)
 +    @test count("ess_tail", per_chain) == count("50.0%", per_chain) == 2
 diff --git a/test/summarize_tests.jl b/test/summarize_tests.jl

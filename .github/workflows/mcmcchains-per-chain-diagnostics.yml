@@ -65,7 +65,7 @@ jobs:
           julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.instantiate()'
           git -C pkg apply --unidiff-zero --include='test/*' ../mcmcchains-per-chain-diagnostics.patch
           for file in summarize_tests display_tests; do
-            if julia --startup-file=no --project=pkg --depwarn=yes "pkg/test/$file.jl" > "$file.log" 2>&1; then
+            if julia --startup-file=no --project=pkg --depwarn=yes -e 'using MCMCChains, Test; include(only(ARGS))' "pkg/test/$file.jl" > "$file.log" 2>&1; then
               cat "$file.log"
               exit 1
             fi

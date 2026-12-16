@@ -1,0 +1,114 @@
+name: Check MCMCChains per-chain summaries
+
+on:
+  push:
+    branches: [sg/check-per-chain-summary-diagnostics]
+
+permissions:
+  contents: read
+
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+  JULIA_NUM_PRECOMPILE_TASKS: '2'
+  JULIA_NUM_THREADS: '2'
+  GKSwstype: '100'
+
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
+          path: pkg
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Run the full suite and doctests
+        run: |
+          git -C pkg apply --unidiff-zero ../mcmcchains-per-chain-diagnostics.patch
+          julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.test(; julia_args=["--depwarn=yes"])'
+  behavior:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
+          path: pkg
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: e6d4f10ebd9362e31e58c8728ff0e07e1537cedd
+          path: quantiles
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: 98c69d66e4b7c14718b7b0056255553f8e8ce817
+          path: structured
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Reproduce both defects on main
+        run: |
+          julia --startup-file=no --project=pkg -e 'using Pkg; Pkg.instantiate()'
+          git -C pkg apply --unidiff-zero --include='test/*' ../mcmcchains-per-chain-diagnostics.patch
+          for file in summarize_tests display_tests; do
+            if julia --startup-file=no --project=pkg --depwarn=yes "pkg/test/$file.jl" > "$file.log" 2>&1; then
+              cat "$file.log"
+              exit 1
+            fi
+            cat "$file.log"
+            grep -F 'Test Failed' "$file.log"
+          done
+          julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-per-chain-diagnostics.jl base
+      - name: Verify the fix and PR example
+        run: |
+          git -C pkg restore test/summarize_tests.jl test/display_tests.jl
+          git -C pkg apply --unidiff-zero ../mcmcchains-per-chain-diagnostics.patch
+          julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-per-chain-diagnostics.jl head
+      - name: Verify the quantile and structured-chain drafts together with the fix
+        run: |
+          git -C pkg show HEAD:src/stats.jl > stats-base.jl
+          git merge-file pkg/src/stats.jl stats-base.jl quantiles/src/stats.jl
+          cp structured/src/sampling_output.jl pkg/src/sampling_output.jl
+          julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-per-chain-diagnostics.jl combined
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: 95379b0527730c7db8f698b4219868d3d2a0a4e5
+          path: pkg
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Check JuliaFormatter v1
+        run: |
+          git -C pkg apply --unidiff-zero ../mcmcchains-per-chain-diagnostics.patch
+          julia --startup-file=no --project=format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version="1"))
+            using JuliaFormatter
+            @show pkgversion(JuliaFormatter)
+            cd("pkg") do
+                format(["src/stats.jl", "test/display_tests.jl", "test/summarize_tests.jl"])
+            end
+          '
+          git -C pkg diff --unified=0 > formatted.patch
+          diff -u mcmcchains-per-chain-diagnostics.patch formatted.patch

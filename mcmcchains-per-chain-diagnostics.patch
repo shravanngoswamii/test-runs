@@ -1,0 +1,86 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index 41d22aa..4955ade 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -2,0 +3,5 @@
++## 8.1.1
++
++- `summarystats` with `append_chains=false` computes diagnostics separately for each chain, using its timing for ESS per second.
++- `describe` with `append_chains=false` prints the values in each chain's summary and quantile tables.
++
+diff --git a/src/stats.jl b/src/stats.jl
+index 58fc960..e0f6204 100644
+--- a/src/stats.jl
++++ b/src/stats.jl
+@@ -201,0 +202 @@ Print chain metadata, summary statistics, and quantiles. Use `describe(chains)`
++Pass `append_chains=false` to print separate tables for each chain.
+@@ -220,3 +221,3 @@ function DataAPI.describe(
+-    summstats = summarystats(chains; etype = etype, kwargs...)
+-    println(io)
+-    show(io, MIME("text/plain"), summstats)
++    _print_summary(io, summarystats(chains; etype = etype, kwargs...))
++    return _print_summary(io, quantile(chains; q = q, kwargs...))
++end
+@@ -224,3 +225,5 @@ function DataAPI.describe(
+-    qs = quantile(chains; q = q, kwargs...)
+-    println(io)
+-    show(io, MIME("text/plain"), qs)
++function _print_summary(io, tables)
++    for table in tables isa ChainDataFrame ? (tables,) : tables
++        println(io)
++        show(io, MIME"text/plain"(), table)
++    end
+@@ -318,2 +321,2 @@ sample size, and ``\\widehat{R}`` diagnostic for each parameter in the chain.
+-Setting `append_chains=false` will return a vector of dataframes containing the summary
+-statistics for each chain.
++Set `append_chains=false` to return a table for each chain. Its split R-hat compares
++segments of that chain. ESS per second uses the chain's own timing data when available.
+@@ -338,0 +342,23 @@ function summarystats(
++    if append_chains
++        return _summarystats(_chains, funs, func_names; autocov_method, maxlag, name)
++    end
++
++    starts = start_times(_chains)
++    stops = stop_times(_chains)
++    return map(enumerate(MCMCChains.chains(_chains))) do (i, id)
++        # Chain slices keep the original timing vectors.
++        start_time = id isa Integer ? get(starts, id, missing) : missing
++        stop_time = id isa Integer ? get(stops, id, missing) : missing
++        chain = setinfo(_chains[:, :, i], (; start_time, stop_time))
++        return _summarystats(
++            chain,
++            funs,
++            func_names;
++            autocov_method,
++            maxlag,
++            name = name * " (Chain $i)",
++        )
++    end
++end
++
++function _summarystats(_chains, funs, func_names; autocov_method, maxlag, name)
+@@ -396 +421,0 @@ function summarystats(
+-        append_chains,
+diff --git a/test/display_tests.jl b/test/display_tests.jl
+index 697fad3..4c3cc06 100644
+--- a/test/display_tests.jl
++++ b/test/display_tests.jl
+@@ -10,0 +11,2 @@
++    per_chain = render(append_chains = false)
++    @test count("ess_tail", per_chain) == count("50.0%", per_chain) == 2
+diff --git a/test/summarize_tests.jl b/test/summarize_tests.jl
+index f9b67b0..0f1d405 100644
+--- a/test/summarize_tests.jl
++++ b/test/summarize_tests.jl
+@@ -2,0 +3 @@ using Statistics: std
++using Random: Xoshiro
+@@ -67,0 +69,9 @@ end
++@testset "per-chain summary diagnostics" begin
++    rng = Xoshiro(42)
++    c1 = Chains(randn(rng, 128), [:a]; info = (start_time = 0.0, stop_time = 1.0))
++    c2 = Chains(cumsum(randn(rng, 128)), [:a]; info = (start_time = 1.0, stop_time = 4.0))
++    selected = chainscat(c1, c2)[:, :, [2, 1]]
++    summaries = summarystats(selected; append_chains = false)
++    @test isequal(map(s -> s.nt, summaries), [summarystats(c2).nt, summarystats(c1).nt])
++end
++

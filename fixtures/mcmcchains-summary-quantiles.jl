@@ -9,7 +9,7 @@ const DRAWS = [
 const Q = [0.025, 0.5, 0.975]
 
 if MODE == "flexi"
-    using FlexiChains
+    using FlexiChains: FlexiChain, Parameter, summarystats
     chain = FlexiChain{Symbol}(permutedims(DRAWS, (1, 3, 2)), Tuple(Parameter.(PARAMS)))
     show(stdout, MIME"text/plain"(), summarystats(chain))
     println()
@@ -18,8 +18,22 @@ end
 
 using MCMCChains
 chain = Chains(DRAWS, PARAMS)
-display(summarystats(chain))
-display(quantile(chain; q=Q))
+show_table(table) = println(sprint(show, MIME"text/plain"(), table; context=:displaysize => (30, 160)))
+
+if MODE == "structured"
+    using AbstractMCMC: SamplingOutput
+    draws = [(fare=DRAWS[i, 1, j], travel_time=DRAWS[i, 2, j]) for i in 1:256, j in 1:4]
+    structured = SamplingOutputChains(SamplingOutput(draws))
+    @assert isequal(
+        summarystats(structured; q=Q).nt,
+        summarystats(chain; q=Q).nt,
+    )
+    println("SamplingOutputChains produces the same combined table as Chains")
+    exit()
+end
+
+show_table(summarystats(chain))
+show_table(quantile(chain; q=Q))
 println()
 
 if MODE == "base"
@@ -32,7 +46,7 @@ if MODE == "base"
     @show separate[1].nt.rhat individual.nt.rhat
 else
     summary = summarystats(chain; q=Q)
-    display(summary)
+    show_table(summary)
     baseline = summarystats(chain)
     @assert isequal(NamedTuple{keys(baseline.nt)}(summary.nt), baseline.nt)
     println()
@@ -40,5 +54,5 @@ end
 
 using Random: Xoshiro
 example = Chains(randn(Xoshiro(42), 500, 2, 4), [:a, :b])
-display(summarystats(example; q=[0.025, 0.5, 0.975]))
+show_table(summarystats(example; q=[0.025, 0.5, 0.975]))
 println()

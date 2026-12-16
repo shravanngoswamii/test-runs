@@ -2,7 +2,7 @@ name: Check MCMCChains summary quantiles
 
 on:
   push:
-    branches: [sg/check-summary-quantiles]
+    branches: [sg/check-summary-quantiles, sg/compare-julia-python-summaries]
 
 permissions:
   contents: read
@@ -15,6 +15,7 @@ env:
 
 jobs:
   julia:
+    if: github.ref_name == 'sg/check-summary-quantiles'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -66,6 +67,10 @@ jobs:
           git -C pkg restore test/summary_stats_tests.jl
           git -C pkg apply --unidiff-zero ../mcmcchains-summary-quantiles.patch
           julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-summary-quantiles.jl head
+      - name: Check the same summary through the SamplingOutputChains draft
+        run: |
+          git -C pkg apply --unidiff-zero --include=src/sampling_output.jl ../mcmcchains-chain-tools.patch
+          julia --startup-file=no --project=pkg --depwarn=yes fixtures/mcmcchains-summary-quantiles.jl structured
       - name: Print FlexiChains and NumPyro and ArviZ results
         run: |
           julia --startup-file=no --project=flex-env -e 'using Pkg; Pkg.add(PackageSpec(name="FlexiChains", version=v"0.7.5"))'
@@ -73,6 +78,7 @@ jobs:
           python -m pip install arviz-stats arviz-base numpyro pandas
           python fixtures/mcmcchains-summary-python.py
   format-and-docs:
+    if: github.ref_name == 'sg/check-summary-quantiles'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

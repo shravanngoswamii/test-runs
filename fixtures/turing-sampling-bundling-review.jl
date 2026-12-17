@@ -104,3 +104,58 @@ end
         @test occursin("chainscat", sprint(showerror, walkers))
     end
 end
+
+struct OffsetSampler <: AMC.AbstractSampler end
+AMC.step(rng::AbstractRNG, model::MODEL, ::OffsetSampler, state::Int=0; kwargs...) =
+    (state + 1, state + 1)
+function AMC.bundle_samples(
+    draws::Vector{Int}, model::MODEL, ::OffsetSampler, state::Int, ::Type{SO};
+    stats, discard_initial, thinning, save_state=false, kwargs...
+)
+    return SO(reshape(draws .+ 10, :, 1);
+        iterations=range(discard_initial + 1; step=thinning, length=length(draws)),
+        sampling_stats=[stats], sampler_states=[save_state ? state : missing])
+end
+
+@testset "A custom SamplingOutput bundler sees the original draws once" begin
+    output = sample(Xoshiro(7), model, OffsetSampler(), 3; chain_type=SO, save_state=true)
+    @show vec(output.samples)
+    @test vec(output.samples) == (BASE ? [11, 12, 13] : [21, 22, 23])
+    @test only(output.sampler_states) == 3
+end
+
+@testset "Resume two independently initialized Emcee ensembles" begin
+    previous = sample(Xoshiro(7), model, Emcee(4), MCMCSerial(), 5, 2;
+        chain_type=SO, save_state=true, verbose=false)
+    @show size(previous) length(previous.sampler_states)
+    resume(states) = sample(Xoshiro(8), model, Emcee(4), MCMCSerial(), 5, 2;
+        chain_type=SO, initial_state=states, verbose=false)
+    if BASE
+        @test size(resume(previous.sampler_states)) == (5, 2)
+    else
+        rejected = outcome(() -> resume(previous.sampler_states))
+        @test rejected isa ArgumentError
+        @test occursin("the length of initial_state (8) does not equal the number of chains (2)",
+            sprint(showerror, rejected))
+        @test previous.sampler_states[1] === previous.sampler_states[4]
+        @test previous.sampler_states[5] === previous.sampler_states[8]
+        @test previous.sampler_states[1] !== previous.sampler_states[5]
+        @test size(resume(previous.sampler_states[1:4:end])) == (5, 8)
+    end
+end
+
+@testset "Explicit adaptation in stopping-rule sampling" begin
+    sampler = NUTS(0.8)
+    stop_at_twelve(rng, model, sampler, samples, state, i; kwargs...) = i > 12
+    initial_params = Turing.Inference.init_strategy(sampler)
+    function adapt_for(nadapts)
+        return sample(Xoshiro(28), model, sampler, stop_at_twelve;
+            chain_type=SO, initial_params, nadapts, save_state=true, verbose=false)
+    end
+    adapted = adapt_for(5)
+    fixed = adapt_for(0)
+    step_size(chain) = Turing.Inference.getstepsize(sampler, only(chain.sampler_states))
+    @show step_size(adapted) step_size(fixed) adapted.iterations
+    @test step_size(adapted) != step_size(fixed)
+    @test adapted.iterations == (BASE ? (1:12) : (6:17))
+end

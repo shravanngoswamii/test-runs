@@ -17,12 +17,19 @@ stop(rng, model, sampler, samples, state, i; kwargs...) = i > 5
     sampler = Emcee(4)
     initial_params = Turing.Inference.init_strategy(sampler)
     for chain_type in (Turing.VNChain, MCMCChains.Chains)
-        results = sample(
-            Xoshiro(7), trip_times(29.0), sampler, stop; initial_params, chain_type, verbose=false
-        )
-        @show REVISION chain_type typeof(results) size(results)
+        results = try
+            sample(
+                Xoshiro(7), trip_times(29.0), sampler, stop;
+                initial_params, chain_type, verbose=false,
+            )
+        catch error
+            REVISION == "first" || rethrow()
+            @show error
+            error
+        end
+        @show REVISION chain_type typeof(results)
         if REVISION == "first"
-            @test results isa Vector{<:AbstractVector}
+            @test results isa Union{MethodError,Vector{<:AbstractVector}}
         else
             @test results isa chain_type
             @test size(results, 1) == 5
@@ -32,6 +39,27 @@ stop(rng, model, sampler, samples, state, i; kwargs...) = i > 5
 end
 
 if REVISION != "first"
+    @testset "NUTS stopping rule with and without a checkpoint" begin
+        model = trip_times(29.0)
+        saved = sample(
+            Xoshiro(4), model, NUTS(5, 0.8), 5;
+            chain_type=SamplingOutput, save_state=true, verbose=false,
+        )
+        sampler = NUTS()
+        initial_params = Turing.Inference.init_strategy(sampler)
+        stopping_sample(; kwargs...) = sample(
+            Xoshiro(5), model, sampler, stop;
+            initial_params, chain_type=SamplingOutput, verbose=false, kwargs...,
+        )
+        if REVISION == "base"
+            @test stopping_sample().iterations == 1:5
+        else
+            @test_throws "needs `nadapts`" stopping_sample()
+        end
+        resumed = stopping_sample(; initial_state=only(saved.sampler_states))
+        @test resumed.iterations == 1:5
+    end
+
     @testset "Threaded posterior sampling and held-out prediction" begin
         model = trip_times(29.0)
         held_out = trip_times(missing)

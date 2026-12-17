@@ -3,6 +3,7 @@ name: Re-review Turing 2938
 on:
   push:
     branches: [sg/rereview-turing-2938]
+    paths: [fixtures/turing-2938-probe.jl]
   workflow_dispatch:
 
 permissions:

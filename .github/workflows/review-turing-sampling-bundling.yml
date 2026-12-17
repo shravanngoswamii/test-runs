@@ -48,11 +48,15 @@ jobs:
             ])
             Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
           '
-      - name: Exercise the public calls on the base
+      - name: Check prediction and divergence reporting on the base
         run: |
           git -C target checkout 85770380ed2b7d11fa0be183236c2dc51a32aae8 -- src ext
-          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-bundling-review.jl base
-      - name: Exercise the same calls on the PR
+          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-recheck.jl base
+      - name: Reproduce the original Emcee review finding
+        run: |
+          git -C target checkout f73b68a9dec2a39a66bdf208bb70d08d7ba7b593 -- src ext
+          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-recheck.jl first
+      - name: Check the same public calls on the PR
         run: |
           git -C target checkout HEAD -- src ext
-          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-bundling-review.jl head
+          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-recheck.jl head

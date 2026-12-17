@@ -1,0 +1,58 @@
+name: Review Turing sampling bundles
+
+on:
+  push:
+    branches: [sg/review-turing-sampling-bundling]
+
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {julia: '1.10.8', abstractmcmc: '5.17.0'}
+          - {julia: '1', abstractmcmc: '5.18.0'}
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+      ABSTRACTMCMC_VERSION: ${{ matrix.abstractmcmc }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: dd5b47d5638180bb6ed4573515f87a984dd1de53
+          path: target
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Resolve a common environment
+        run: |
+          julia --startup-file=no --project=review-env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add([
+              PackageSpec(name="AbstractMCMC", version=VersionNumber(ENV["ABSTRACTMCMC_VERSION"])),
+              PackageSpec(name="MCMCChains", version=v"7.8.1"),
+            ])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          '
+      - name: Exercise the public calls on the base
+        run: |
+          git -C target checkout 85770380ed2b7d11fa0be183236c2dc51a32aae8 -- src ext
+          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-bundling-review.jl base
+      - name: Exercise the same calls on the PR
+        run: |
+          git -C target checkout HEAD -- src ext
+          julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-sampling-bundling-review.jl head

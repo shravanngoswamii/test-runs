@@ -11,7 +11,7 @@ permissions:
 
 env:
   BASE_SHA: 85770380ed2b7d11fa0be183236c2dc51a32aae8
-  HEAD_SHA: dd5b47d5638180bb6ed4573515f87a984dd1de53
+  HEAD_SHA: 0df2d5b6caeafb0453d0ab7771a0c3d24e0d6f08
 
 jobs:
   compare:

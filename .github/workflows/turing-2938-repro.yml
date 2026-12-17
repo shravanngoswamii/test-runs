@@ -1,0 +1,109 @@
+name: Re-review Turing 2938 repro
+
+on:
+  push:
+    branches: [sg/rereview-turing-2938]
+    paths: [fixtures/turing-2938-repro.jl]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 85770380ed2b7d11fa0be183236c2dc51a32aae8
+  HEAD_SHA: dd5b47d5638180bb6ed4573515f87a984dd1de53
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - end: min
+            julia: '1.10.8'
+            abstractmcmc: '5.17.0'
+          - end: stable
+            julia: '1'
+            abstractmcmc: '5.18.0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: ${{ env.BASE_SHA }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: ${{ env.HEAD_SHA }}
+          path: head
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Resolve one environment for both revisions
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="base"))
+            Pkg.add([
+              PackageSpec(name="AbstractMCMC", version=ARGS[1]),
+              PackageSpec(name="DynamicPPL"),
+              PackageSpec(name="FlexiChains"),
+              PackageSpec(name="MCMCChains"),
+              PackageSpec(name="StableRNGs"),
+            ])
+            Pkg.pin("AbstractMCMC")
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' ${{ matrix.abstractmcmc }} 2>&1 | tee setup.log
+          cp env/Manifest.toml manifest-base.toml
+      - name: Probe base
+        shell: bash
+        run: |
+          status=0
+          julia --startup-file=no --threads=2 --depwarn=yes --check-bounds=yes --project=env \
+            fixtures/turing-2938-repro.jl base > base.out 2> base.err || status=$?
+          cat base.out
+          tail -n 40 base.err
+          exit $status
+      - name: Swap in head with every other package kept
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="head"); preserve=Pkg.PRESERVE_ALL)
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee swap.log
+          cp env/Manifest.toml manifest-head.toml
+          diff manifest-base.toml manifest-head.toml | tee manifest.diff || true
+      - name: Probe head
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          status=0
+          julia --startup-file=no --threads=2 --depwarn=yes --check-bounds=yes --project=env \
+            fixtures/turing-2938-repro.jl head > head.out 2> head.err || status=$?
+          cat head.out
+          tail -n 40 head.err
+          exit $status
+      - name: Base and head differences
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: diff base.out head.out | tee probe.diff || true
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: repro-${{ matrix.end }}
+          path: |
+            *.log
+            *.out
+            *.err
+            *.diff
+            manifest-*.toml

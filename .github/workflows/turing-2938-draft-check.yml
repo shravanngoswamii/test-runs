@@ -1,9 +1,9 @@
-name: Re-review Turing 2938 repro
+name: Check Turing 2938 draft comments
 
 on:
   push:
-    branches: [sg/rereview-turing-2938]
-    paths: [fixtures/turing-2938-repro.jl]
+    branches: [sg/turing-2938-draft-check]
+    paths: [fixtures/turing-2938-draft-check.jl]
   workflow_dispatch:
 
 permissions:
@@ -69,7 +69,7 @@ jobs:
         run: |
           status=0
           julia --startup-file=no --threads=2 --depwarn=yes --check-bounds=yes --project=env \
-            fixtures/turing-2938-repro.jl base > base.out 2> base.err || status=$?
+            fixtures/turing-2938-draft-check.jl base > base.out 2> base.err || status=$?
           cat base.out
           tail -n 40 base.err
           exit $status
@@ -89,7 +89,7 @@ jobs:
         run: |
           status=0
           julia --startup-file=no --threads=2 --depwarn=yes --check-bounds=yes --project=env \
-            fixtures/turing-2938-repro.jl head > head.out 2> head.err || status=$?
+            fixtures/turing-2938-draft-check.jl head > head.out 2> head.err || status=$?
           cat head.out
           tail -n 40 head.err
           exit $status
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: ${{ !cancelled() }}
         with:
-          name: repro-${{ matrix.end }}
+          name: draft-check-${{ matrix.end }}
           path: |
             *.log
             *.out

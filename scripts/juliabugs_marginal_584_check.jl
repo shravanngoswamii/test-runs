@@ -53,6 +53,8 @@ marginal(model) = JuliaBUGS.set_evaluation_mode(
 models = Pair{String,Any}[]
 function add!(build, name)
     try
+        # A model without initial values draws them when it compiles.
+        Random.seed!(584)
         push!(models, name => build())
     catch err
         println("== $name: does not compile: ", first(split(sprint(showerror, err), '\n')))

@@ -18,7 +18,7 @@ function difflines(a, b)
 end
 
 same = String[]
-for (vname, vol) in ((:vol_1, BUGSExamples.VOLUME_1), (:vol_2, BUGSExamples.VOLUME_2))
+for (vname, vol) in ((:vol_1, BUGSExamples.vol_1), (:vol_2, BUGSExamples.vol_2))
     for (key, ex) in pairs(vol)
         hand = norm(ex.model_def)
         results = map(((true, false), (true, true), (false, false))) do (rp, ne)

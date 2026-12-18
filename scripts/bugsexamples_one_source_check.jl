@@ -21,7 +21,7 @@ same = String[]
 for (vname, vol) in ((:vol_1, BUGSExamples.vol_1), (:vol_2, BUGSExamples.vol_2))
     for (key, ex) in pairs(vol)
         hand = norm(ex.model_def)
-        results = map(((true, false), (true, true), (false, false))) do (rp, ne)
+        results = map(((false, false), (true, false))) do (rp, ne)
             try
                 parsed = norm(Parser._bugs_string_input(ex.original_syntax_program, rp, ne))
                 (rp, ne, parsed == hand, parsed)

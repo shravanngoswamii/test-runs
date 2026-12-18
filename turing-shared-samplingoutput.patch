@@ -1,0 +1,88 @@
+diff --git a/HISTORY.md b/HISTORY.md
+index e90cb29a4..56c5bfefa 100644
+--- a/HISTORY.md
++++ b/HISTORY.md
+@@ -2,6 +2,7 @@
+ 
+   - Convergence sampling, `sample(model, sampler, isdone)`, now goes through Turing's `sample` as an integer count does: it returns the default chain type, supplies default `initial_params` and checks the model. A `NUTS` or `HMCDA` run there that does not resume from `initial_state` needs `n_adapts` or `nadapts`, and discards the adaptation draws unless `discard_adapt=false`; before, it ignored the constructor's `n_adapts` and kept every draw. With `chain_type=AbstractMCMC.SamplingOutput`, `Emcee` returns one column per walker rather than one column of walker vectors ([#2938](https://github.com/TuringLang/Turing.jl/pull/2938)).
+   - The divergence warning of `HMC`, `NUTS` and `HMCDA` now appears once per chain for every `chain_type`, and ensemble sampling no longer adds a warning for the combined chain ([#2939](https://github.com/TuringLang/Turing.jl/pull/2939)).
++  - `sample` accepts `chain_type=MCMCChains.SamplingOutputChains` to keep structured draws for model evaluation ([#2931](https://github.com/TuringLang/Turing.jl/pull/2931)).
+ 
+ # 0.49.1
+ 
+diff --git a/Project.toml b/Project.toml
+index d6db34948..523f4606e 100644
+--- a/Project.toml
++++ b/Project.toml
+@@ -67,7 +67,7 @@ ForwardDiff = "0.10.3, 1"
+ Libtask = "0.9.14"
+ LinearAlgebra = "1"
+ LogDensityProblems = "2"
+-MCMCChains = "5, 6, 7"
++MCMCChains = "5, 6, 7, 8"
+ Optimization = "3, 4, 5"
+ OptimizationOptimJL = "0.1 - 0.4"
+ OrderedCollections = "1, 2"
+diff --git a/ext/TuringMCMCChainsExt.jl b/ext/TuringMCMCChainsExt.jl
+index 6c7016934..69ef521c3 100644
+--- a/ext/TuringMCMCChainsExt.jl
++++ b/ext/TuringMCMCChainsExt.jl
+@@ -6,6 +6,19 @@ using MCMCChains: MCMCChains
+ 
+ import Turing.Inference: bundle_output
+ 
++if isdefined(MCMCChains, :SamplingOutputChains)
++    function bundle_output(
++        output::AbstractMCMC.SamplingOutput,
++        model,
++        sampler,
++        state,
++        ::Type{MCMCChains.SamplingOutputChains};
++        kwargs...,
++    )
++        return MCMCChains.SamplingOutputChains(output)
++    end
++end
++
+ # TODO: remove this extension once DynamicPPL's `bundle_samples` for `MCMCChains.Chains`
+ # splits array-valued statistics without colliding with parameter names.
+ function bundle_output(
+diff --git a/test/Project.toml b/test/Project.toml
+index 309fa2aa5..5a8805ebe 100644
+--- a/test/Project.toml
++++ b/test/Project.toml
+@@ -63,7 +63,7 @@ Libtask = "0.9.14"
+ LinearAlgebra = "1"
+ LogDensityProblems = "2"
+ LogDensityProblemsAD = "1.4"
+-MCMCChains = "7"
++MCMCChains = "7, 8"
+ Mooncake = "0.4.182, 0.5"
+ # Indirect test dependency, listed only for this cap: FluxML/Optimisers.jl#262
+ # (0.4.13) breaks ReverseDiff through `destructure`'s `Restructure` for any
+diff --git a/test/mcmc/chains.jl b/test/mcmc/chains.jl
+index bbba8ce25..dcc5aee36 100644
+--- a/test/mcmc/chains.jl
++++ b/test/mcmc/chains.jl
+@@ -471,4 +471,21 @@ end
+     end
+ end
+ 
++if isdefined(MCMCChains, :SamplingOutputChains)
++    @testset "SamplingOutputChains" begin
++        @model demo() = x ~ Normal()
++        model = demo()
++        chain_type = MCMCChains.SamplingOutputChains
++        chain = sample(
++            Xoshiro(68), model, MH(), MCMCSerial(), 4, 2; chain_type, save_state=true
++        )
++        @test chain isa MCMCChains.SamplingOutputChains
++        @test size(chain) == (4, 2)
++        @test all(!ismissing, chain.output.sampler_states)
++
++        walkers = sample(Xoshiro(68), model, Emcee(4), 5; chain_type)
++        @test size(walkers) == (5, 4)
++    end
++end
++
+ end # module

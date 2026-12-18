@@ -1,0 +1,143 @@
+name: Check shared SamplingOutput bundling in Turing
+
+on:
+  push:
+    branches: [sg/check-shared-samplingoutput-bundling]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {julia: '1', chains: '8', group: 'rest'}
+          - {julia: '1', chains: '8', group: 'inference'}
+          - {julia: '1', chains: '8', group: 'gibbs'}
+          - {julia: '1', chains: '8', group: 'ad'}
+          - {julia: '1.10.8', chains: '8', group: 'focused'}
+          - {julia: '1', chains: '7', group: 'focused'}
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 90bde65370a11a508bfcb967dcaebbcb0439fb3f
+          path: deps/Turing
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: v0.42.14
+          path: deps/DynamicPPL
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: JuliaBayes/FlexiChains.jl
+          ref: v0.6.46
+          path: deps/FlexiChains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: TuringLang/AdvancedHMC.jl
+          ref: v0.8.8
+          path: deps/AdvancedHMC
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.chains == '8'
+        with:
+          repository: TuringLang/AdvancedMH.jl
+          ref: v0.8.10
+          path: deps/AdvancedMH
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Apply the draft
+        run: git -C deps/Turing apply ../../turing-shared-samplingoutput.patch
+      - name: Check registry compatibility with MCMCChains 8.1
+        if: matrix.chains == '7'
+        run: |
+          julia --startup-file=no --project=resolver -e '
+            using Pkg
+            Pkg.develop(path=abspath("deps/Turing"))
+            try
+                Pkg.add(PackageSpec(name="MCMCChains", version=v"8.1.0"))
+            catch err
+                message = sprint(showerror, err)
+                occursin("Unsatisfiable requirements", message) || rethrow()
+                println(message)
+                exit(0)
+            end
+            error("MCMCChains 8.1 now resolves without compat overrides")
+          '
+      - name: Resolve the test suite
+        shell: bash
+        env:
+          CHAINS_MAJOR: ${{ matrix.chains }}
+        run: |
+          if [ "$CHAINS_MAJOR" = 8 ]; then
+            for package in DynamicPPL FlexiChains AdvancedHMC AdvancedMH; do
+              sed -i -E 's/^MCMCChains = "([0-9][^"]*)"$/MCMCChains = "\1, 8"/' "deps/$package/Project.toml"
+              git -C "deps/$package" diff -- Project.toml
+            done
+            sed -i -E 's/^MCMCChains = "7, 8"$/MCMCChains = "=8.1.0"/' deps/Turing/test/Project.toml
+            sed -i -E 's/^AbstractMCMC = "5.17"$/AbstractMCMC = "=5.18.0"/' deps/Turing/test/Project.toml
+          else
+            sed -i -E 's/^MCMCChains = "7, 8"$/MCMCChains = "=7.8.1"/' deps/Turing/test/Project.toml
+          fi
+          julia --startup-file=no --project=deps/Turing/test -e '
+            using Pkg
+            names = ENV["CHAINS_MAJOR"] == "8" ?
+                ("Turing", "DynamicPPL", "FlexiChains", "AdvancedHMC", "AdvancedMH") :
+                ("Turing",)
+            Pkg.develop([PackageSpec(path=abspath("deps", name)) for name in names])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          '
+      - name: Verify the public example against base and head
+        if: matrix.chains == '8' && matrix.group == 'focused'
+        shell: bash
+        run: |
+          git -C deps/Turing checkout HEAD -- ext/TuringMCMCChainsExt.jl
+          julia --startup-file=no --project=deps/Turing/test --depwarn=yes --check-bounds=yes fixtures/turing-shared-samplingoutput.jl base
+          git -C deps/Turing apply --include=ext/TuringMCMCChainsExt.jl ../../turing-shared-samplingoutput.patch
+          julia --startup-file=no --project=deps/Turing/test --depwarn=yes --check-bounds=yes fixtures/turing-shared-samplingoutput.jl head
+      - name: Check the changed files with the project formatter
+        if: matrix.chains == '7'
+        shell: bash
+        run: |
+          cd deps/Turing
+          JULIA_LOAD_PATH=@:@stdlib julia --startup-file=no --project=../../format-env -e '
+            using Pkg
+            Pkg.add(PackageSpec(name="JuliaFormatter", version=v"1.0.62"))
+            using JuliaFormatter
+            format(["ext/TuringMCMCChainsExt.jl", "test/mcmc/chains.jl"]; overwrite=false) ||
+                error("Formatting is required")
+          '
+      - name: Run Turing tests
+        shell: bash
+        env:
+          TEST_GROUP: ${{ matrix.group }}
+        run: |
+          case "$TEST_GROUP" in
+            focused) args=(mcmc/chains.jl mcmc/emcee.jl mcmc/particle_mcmc.jl mcmc/abstractmcmc.jl) ;;
+            ad) args=(ad.jl) ;;
+            gibbs) args=(mcmc/gibbs.jl) ;;
+            inference) args=(mcmc/Inference.jl) ;;
+            rest) args=(--skip mcmc/gibbs.jl mcmc/Inference.jl ad.jl) ;;
+          esac
+          julia --startup-file=no --project=deps/Turing/test --depwarn=yes --check-bounds=yes deps/Turing/test/runtests.jl "${args[@]}"

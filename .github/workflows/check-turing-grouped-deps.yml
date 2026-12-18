@@ -1,0 +1,91 @@
+name: Check grouped Turing dependency updates
+
+on:
+  push:
+    branches: [sg/check-grouped-dependency-bumps]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [resolver, flexichains, optimisers]
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      JULIA_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/Turing.jl
+          ref: 90bde65370a11a508bfcb967dcaebbcb0439fb3f
+          path: turing
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Verify the compatibility conflict
+        if: matrix.probe == 'resolver'
+        shell: bash
+        run: |
+          sed -i -e 's/DocStringExtensions = "0.8, 0.9"$/DocStringExtensions = "0.8, 0.9, 0.10"/' \
+                 -e 's/MCMCChains = "5, 6, 7"$/MCMCChains = "5, 6, 7, 8.1"/' turing/Project.toml
+          julia --startup-file=no --project=probe -e '
+            using Pkg, Test
+            Pkg.develop(path=abspath("turing"))
+            for (name, version) in (("DocStringExtensions", v"0.10.2"), ("MCMCChains", v"8.1.0"))
+                err = try
+                    Pkg.add(PackageSpec(; name, version))
+                    nothing
+                catch e
+                    e
+                end
+                @test err !== nothing
+                msg = sprint(showerror, err)
+                println(msg)
+                @test occursin("Unsatisfiable requirements", msg)
+            end
+          '
+      - name: Resolve FlexiChains 0.7 with Turing's widened bound
+        if: matrix.probe == 'flexichains'
+        shell: bash
+        run: |
+          sed -i 's/FlexiChains = "0.6"$/FlexiChains = "0.6, 0.7"/' turing/Project.toml
+          julia --startup-file=no --project=probe -e '
+            using Pkg
+            Pkg.develop(path=abspath("turing"))
+            Pkg.add(PackageSpec(name="FlexiChains", version=v"0.7.5"))
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          '
+          if julia --startup-file=no --project=probe --depwarn=yes -e 'using Turing' > load.log 2>&1; then
+            cat load.log
+            echo 'Turing loaded with FlexiChains 0.7.5'
+            exit 1
+          fi
+          cat load.log
+          rg 'UndefVarError:.*_INITIAL_STATE_DOCSTRING.*FlexiChains' load.log
+      - name: Recheck full-rank VI on both Optimisers releases
+        if: matrix.probe == 'optimisers'
+        shell: bash
+        run: |
+          for version in 0.4.12 0.4.13; do
+            julia --startup-file=no --project=probe -e '
+              using Pkg
+              haskey(Pkg.project().dependencies, "Turing") || Pkg.develop(path=abspath("turing"))
+              Pkg.add([
+                PackageSpec(name="Optimisers", version=VersionNumber(only(ARGS))),
+                PackageSpec(name="ReverseDiff", version=v"1.18.11"),
+              ]; preserve=Pkg.PRESERVE_ALL)
+              Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+            ' "$version"
+            julia --startup-file=no --project=probe --depwarn=yes --check-bounds=yes fixtures/turing-optimisers-compat.jl "$version"
+          done

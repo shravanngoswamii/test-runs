@@ -21,17 +21,9 @@ end
     end
 end
 
-@model weight_model() = weights ~ MvNormal(zeros(2), ones(2))
-
-function probe(f, name)
-    try
-        result = f()
-        println(name, ": ", result)
-    catch error
-        print(name, ": ")
-        showerror(stdout, error)
-        println()
-    end
+@model function weight_model()
+    weights ~ MvNormal(zeros(2), ones(2))
+    return sum(weights)
 end
 
 function evidence(name, result)
@@ -93,25 +85,21 @@ end
     @test Turing.Inference.loadstate(chain) == 2
     @test haskey(chain.info, :start_time) && haskey(chain.info, :stop_time)
     @test vec(Array(chain[:weight])) == fill(4, 3)
-    if BASE
-        @test all(ismissing, chain[:vector])
-        @test all(ismissing, chain[:nested])
-    else
-        @test vec(Array(chain[Symbol("vector[1]")])) == fill(1, 3)
-        @test vec(Array(chain[Symbol("vector[2]")])) == fill(2, 3)
-        @test vec(Array(chain[Symbol("nested.mean")])) == fill(3, 3)
-        @test all(==(1), chain[Symbol("nested.flagged")])
-    end
-    probe("Stats width differs by chain") do
-        ensemble = sample(Xoshiro(5), model, sampler, MCMCSerial(), 3, 2;
-            initial_state=[1, 2], chain_type=Chains, verbose=false)
-        (size(ensemble), MCMCChains.names(ensemble, :internals))
-    end
-    probe("Stat leaf matches a parameter name") do
-        chain = sample(Xoshiro(5), weight_model(), WeightStatsSampler(), 2;
-            chain_type=Chains, verbose=false)
-        (MCMCChains.names(chain, :parameters), vec(Array(chain[Symbol("weights[1]")])))
-    end
+    @test all(ismissing, chain[:vector])
+    @test all(ismissing, chain[:nested])
+
+    ensemble = sample(Xoshiro(5), model, sampler, MCMCSerial(), 3, 2;
+        initial_state=[1, 2], chain_type=Chains, verbose=false)
+    @test size(ensemble) == (3, 4, 2)
+    @test all(ismissing, ensemble[:vector])
+
+    model = weight_model()
+    chain = sample(Xoshiro(5), model, WeightStatsSampler(), 2;
+        chain_type=Chains, verbose=false)
+    @test MCMCChains.names(chain, :parameters) ==
+        [Symbol("weights[1]"), Symbol("weights[2]")]
+    @test all(ismissing, chain[:weights])
+    @test DPPL.returned(model, chain) == fill(1.0, 2, 1)
 end
 
 function divergence_messages(f)
@@ -146,25 +134,38 @@ end
             chain_type=Any, verbose=false)
     end
     @test isempty(quiet)
+    repeated, warnings = divergence_messages() do
+        sample(Xoshiro(42), model, RepeatSampler(sampler, 2), 1000; chain_type=Any)
+    end
+    repeated_divergences = count(draw -> get(draw.stats, :numerical_error, false), repeated)
+    @test repeated_divergences > 0
+    @test length(warnings) == (BASE ? 0 : 1)
+    if !BASE
+        @test occursin("There were $repeated_divergences divergent transitions", only(warnings))
+    end
     evidence("divergences", counts)
 end
 
-const walker_hook = Tuple{Int,Int}[]
-function Turing.Inference.post_sample_hook(output::SamplingOutput, ::Emcee; kwargs...)
-    push!(walker_hook, size(output))
-    return nothing
-end
-const vn_hook = Ref(0)
-function Turing.Inference.post_sample_hook(output::Turing.VNChain, ::ArrayStatsSampler; kwargs...)
-    vn_hook[] += 1
+const hooked_chains = Any[]
+function Turing.Inference.post_sample_hook(
+    chain::Union{Turing.VNChain,Chains,SamplingOutput}, ::ArrayStatsSampler; kwargs...
+)
+    push!(hooked_chains, chain)
     return nothing
 end
 
-@testset "Hook argument and walker boundaries" begin
+@testset "Hook runs on the returned chain" begin
     model = trip_times([29.0])
-    result = sample(Xoshiro(7), model, Emcee(4), 5; chain_type=Turing.VNChain, verbose=false)
-    @test size(result) == (5, 4)
-    @test walker_hook == (BASE ? [] : fill((5, 1), 4))
-    sample(Xoshiro(7), model, ArrayStatsSampler(), 3; chain_type=Turing.VNChain, verbose=false)
-    @test vn_hook[] == (BASE ? 1 : 0)
+    sampler = ArrayStatsSampler()
+    for chain_type in (Turing.VNChain, Chains, SamplingOutput)
+        for (args, calls) in (((3,), 1), ((MCMCSerial(), 3, 2), 3))
+            empty!(hooked_chains)
+            chain = sample(Xoshiro(7), model, sampler, args...; chain_type, verbose=false)
+            @test length(hooked_chains) == calls
+            @test last(hooked_chains) === chain
+        end
+    end
+    empty!(hooked_chains)
+    chain = sample(Xoshiro(7), model, RepeatSampler(sampler, 2), 3; verbose=false)
+    @test only(hooked_chains) === chain
 end

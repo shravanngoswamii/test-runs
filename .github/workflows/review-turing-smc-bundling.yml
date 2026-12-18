@@ -14,11 +14,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia: ['1.10.8', '1']
+        include:
+          - {julia: '1.10.8', abstractmcmc: '5.17.0'}
+          - {julia: '1', abstractmcmc: '5.18.0'}
     env:
       JULIA_PKG_PRECOMPILE_AUTO: '0'
       JULIA_NUM_PRECOMPILE_TASKS: '2'
       JULIA_NUM_THREADS: '2'
+      ABSTRACTMCMC_VERSION: ${{ matrix.abstractmcmc }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: TuringLang/Turing.jl
-          ref: 46205b6f66e0b222b221642fbe98d4eb3f7ee545
+          ref: 7d003851a1bfa21f79b45b2ddf5f2c99c5847b89
           path: target
           fetch-depth: 3
           persist-credentials: false
@@ -42,16 +45,16 @@ jobs:
             using Pkg
             Pkg.develop(path=abspath("target"))
             Pkg.add([
-              PackageSpec(name="AbstractMCMC", version=v"5.18.0"),
+              PackageSpec(name="AbstractMCMC", version=VersionNumber(ENV["ABSTRACTMCMC_VERSION"])),
               PackageSpec(name="MCMCChains", version=v"7.8.1"),
             ])
             Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
           '
-      - name: Run against the parent PR
+      - name: Run against main
         run: |
-          git -C target checkout dd5b47d5638180bb6ed4573515f87a984dd1de53 -- src ext
+          git -C target checkout 0df2d5b6caeafb0453d0ab7771a0c3d24e0d6f08 -- src ext
           julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-smc-bundling-review.jl base
-      - name: Run against the stacked PR
+      - name: Run against the revised PR
         run: |
           git -C target checkout HEAD -- src ext
           julia --startup-file=no --project=review-env --depwarn=yes --check-bounds=yes fixtures/turing-smc-bundling-review.jl head

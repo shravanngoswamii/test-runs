@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.5
+
+### Bug Fixes
+
+- `BUGSExamples.ice` called an undefined `expr` where its BUGS program says `exp`.
+
 ## 0.18.4
 
 ### Bug Fixes

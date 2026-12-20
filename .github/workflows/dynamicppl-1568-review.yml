@@ -23,7 +23,7 @@ defaults:
 
 jobs:
   probe:
-    name: probe ${{ matrix.side }} MCMCChains ${{ matrix.mcc }} Julia ${{ matrix.version }}
+    name: probe ${{ matrix.side }} MCMCChains ${{ matrix.mcc }} Julia ${{ matrix.version }} ${{ matrix.patch }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -33,7 +33,7 @@ jobs:
           - {side: base, mcc: '7', version: '1'}
           - {side: head, mcc: '7', version: '1'}
           - {side: head, mcc: '8.2', version: '1'}
-          - {side: head, mcc: '8.2', version: '1', patch: promote}
+          - {side: head, mcc: '8.2', version: '1.12', patch: promote}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -45,7 +45,7 @@ jobs:
         if: matrix.patch == 'promote'
         working-directory: target
         run: |
-          sed -i 's/values = isempty(leaves) ? Union{}\[\] : map(last, leaves)/values = isempty(leaves) ? Union{}[] : map(last, leaves); isconcretetype(eltype(values)) || (values = convert(Vector{mapreduce(typeof, promote_type, values)}, values))/' src/chains.jl
+          sed -i 's/values = isempty(leaves) ? Union{}\[\] : map(last, leaves)/values = isempty(leaves) ? Union{}[] : map(last, leaves); isconcretetype(eltype(values)) || isempty(values) || (values = convert(Vector{mapreduce(typeof, promote_type, values)}, values))/' src/chains.jl
           git diff
           ! git diff --quiet
       - uses: julia-actions/setup-julia@v3
@@ -124,7 +124,7 @@ jobs:
             any-empty) sed -i 's/values = isempty(leaves) ? Union{}\[\] : map(last, leaves)/values = map(last, leaves)/' $c ;;
             no-real-check) sed -i '/eltype(values) <: Real ||/,+1d' $c ;;
             always-split) sed -i 's/if any(leaf -> first(leaf) in taken, leaves)/if false/' $e ;;
-            promote) sed -i 's/values = isempty(leaves) ? Union{}\[\] : map(last, leaves)/values = isempty(leaves) ? Union{}[] : map(last, leaves); isconcretetype(eltype(values)) || (values = convert(Vector{mapreduce(typeof, promote_type, values)}, values))/' $c ;;
+            promote) sed -i 's/values = isempty(leaves) ? Union{}\[\] : map(last, leaves)/values = isempty(leaves) ? Union{}[] : map(last, leaves); isconcretetype(eltype(values)) || isempty(values) || (values = convert(Vector{mapreduce(typeof, promote_type, values)}, values))/' $c ;;
             never-split) sed -i 's/if any(leaf -> first(leaf) in taken, leaves)/if true/' $e ;;
           esac
           git diff

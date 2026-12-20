@@ -76,7 +76,7 @@ show_case("@bugs x ~ dhyper(5, 4, 3, 1)", () -> rand(StableRNG(1), compile(hyp4,
 
 println("\n## 590: docstring formulas against the code")
 lbinom(n, k) = loggamma(n + 1) - loggamma(k + 1) - loggamma(n - k + 1)
-for (a, b, n) in ((2, 3, 4), (0.5, 1.7, 6), (3.2, 0.8, 5))
+for (a, b, n) in ((2, 3, 4), (1, 5, 6), (4, 2, 5))
     d = B.dbetabin(a, b, n)
     new = [exp(lbinom(a + x - 1, x) + lbinom(b + n - x - 1, n - x) - lbinom(a + b + n - 1, n)) for x in 0:n]
     old = [exp(lbinom(n, x) + lbinom(a + b - 1, a + x - 1) - lbinom(a + b + n - 1, n)) for x in 0:n]

@@ -1,0 +1,104 @@
+name: MCMCChains 550 review
+
+on:
+  push:
+    branches: [sg/review-mcmcchains-550]
+    paths:
+      - fixtures/mcmcchains-550-probe.jl
+      - .github/workflows/mcmcchains-550-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE: 95379b0527730c7db8f698b4219868d3d2a0a4e5
+  HEAD: 89df5ce2056a5b9cdfe4163b0f0f7baad3faf3f2
+  MAIN: 06888cc74644294e20211281ca6c91e704a1e61c
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: probe ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ matrix.side == 'base' && env.BASE || env.HEAD }}
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          mkdir env
+          julia --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add("Random")'
+      - name: Probe
+        run: julia --project=env fixtures/mcmcchains-550-probe.jl
+
+  tests:
+    name: tests ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [merged-with-main, no-order-branch, no-cut, cut-at-11, old-check-vcat, old-check-hcat]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.MAIN }}
+          fetch-depth: 0
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Merge the pull request into main
+        run: |
+          git config user.name review
+          git config user.email review@example.invalid
+          git fetch origin "$HEAD"
+          git merge --no-commit "$HEAD" || true
+          git diff --name-only --diff-filter=U
+          git checkout --ours HISTORY.md Project.toml
+          git add HISTORY.md Project.toml
+          git diff --cached --stat
+      - name: Apply variant
+        run: |
+          f=src/chains.jl
+          cp $f /tmp/before.jl
+          case "${{ matrix.variant }}" in
+            merged-with-main) ;;
+            no-order-branch) sed -i 's/    if isempty(differing)/    if false/' $f ;;
+            no-cut) sed -i 's/    if length(differing) > 10/    if false/; s/join(first(differing, 10), ", ")/join(differing, ", ")/' $f ;;
+            cut-at-11) sed -i 's/join(first(differing, 10), ", ")/join(first(differing, 11), ", ")/' $f ;;
+            old-check-vcat) sed -i '0,/    foreach(c -> _check_same_names(nms, names(c)), args)/s//    all(c -> names(c) == nms, args) || throw(ArgumentError("chain names differ"))/' $f ;;
+            old-check-hcat) sed -i '0,/    foreach(c -> _check_same_names(nms, names(c)), args)/! s/    foreach(c -> _check_same_names(nms, names(c)), args)/    all(c -> names(c) == nms, args) || throw(ArgumentError("chain names differ"))/' $f ;;
+          esac
+          diff /tmp/before.jl $f || true
+          test "${{ matrix.variant }}" = merged-with-main || ! cmp -s /tmp/before.jl $f
+      - name: Run the concatenation tests
+        run: |
+          julia --project=test -e '
+            using Pkg
+            Pkg.develop(path=pwd())
+            Pkg.instantiate()
+            using MCMCChains, Test
+            @testset "concatenation" begin
+                include(joinpath(pwd(), "test", "concatenation_tests.jl"))
+            end'

@@ -1,0 +1,92 @@
+name: Review MCMCChains 550
+
+on:
+  push:
+    branches: [sg/review-mcmcchains-550]
+    paths:
+      - fixtures/mcmcchains-550-probe.jl
+      - .github/workflows/mcmcchains-550-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 95379b0527730c7db8f698b4219868d3d2a0a4e5
+  HEAD_SHA: 89df5ce2056a5b9cdfe4163b0f0f7baad3faf3f2
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['min', '1']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.BASE_SHA }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD_SHA }}
+          path: head
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Base
+        shell: bash
+        run: |
+          julia --version | tee versions.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="base"))
+            Pkg.add(["AbstractMCMC", "Random", "Test"])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee base-setup.log
+          cp env/Manifest.toml base-manifest.toml
+          status=0
+          julia --startup-file=no --depwarn=yes -t 2 --project=env fixtures/mcmcchains-550-probe.jl > base.out 2>&1 || status=$?
+          echo "exit $status" >> base.out
+          cat base.out
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env head/test/concatenation_tests.jl > base-regression.log 2>&1 || status=$?
+          echo "exit $status" >> base-regression.log
+          tail -40 base-regression.log
+      - name: Head with the same resolved dependencies
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="head"); preserve=Pkg.PRESERVE_ALL)
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee head-setup.log
+          cp env/Manifest.toml head-manifest.toml
+          diff base-manifest.toml head-manifest.toml | tee manifest-diff.log || true
+          status=0
+          julia --startup-file=no --depwarn=yes -t 2 --project=env fixtures/mcmcchains-550-probe.jl > head.out 2>&1 || status=$?
+          echo "exit $status" >> head.out
+          cat head.out
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env head/test/concatenation_tests.jl > head-regression.log 2>&1 || status=$?
+          echo "exit $status" >> head-regression.log
+          tail -40 head-regression.log
+          diff base.out head.out | tee probe-diff.log || true
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-${{ matrix.julia }}
+          path: |
+            *.log
+            *.out
+            *-manifest.toml

@@ -13,7 +13,7 @@ permissions:
 
 env:
   BASE: 8e5a24d790e822b58819f24efe6eb19b0cbeef36
-  HEAD: d62ca99e7cf858f39cd5d7e1dc812887a6ed5f66
+  HEAD: 22676a29439d7ff7d6149d0817a251b7da9bf5b2
   JULIA_NUM_THREADS: '2'
 
 defaults:
@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [head, without-docs-block-lines]
+        variant: [head]
     steps:
       - uses: actions/checkout@v7
         with:

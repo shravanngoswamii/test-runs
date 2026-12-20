@@ -1,0 +1,135 @@
+name: DynamicPPL 1569 review
+
+on:
+  push:
+    branches: [sg/review-dynamicppl-1569]
+    paths:
+      - fixtures/dynamicppl-1569-probe.jl
+      - fixtures/dynamicppl-1569-turing.jl
+      - .github/workflows/dynamicppl-1569-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE: c2037bc0fe0c59935c9123cf5f53205ceef675bc
+  HEAD: 55c09ae335f39def892cae3b2757356a108da5d3
+  JULIA_NUM_THREADS: '2'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: probe ${{ matrix.side }} Julia ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: base, version: '1'}
+          - {side: head, version: '1'}
+          - {side: head, version: '1.10'}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ matrix.side == 'base' && env.BASE || env.HEAD }}
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          mkdir env
+          julia --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add([PackageSpec(name="AbstractMCMC", version="5.20"), PackageSpec(name="InferenceObjects"), PackageSpec(name="PosteriorStats"), PackageSpec(name="Distributions"), PackageSpec(name="Random"), PackageSpec(name="Test"), PackageSpec(name="LinearAlgebra")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
+      - name: Probe
+        run: julia --project=env fixtures/dynamicppl-1569-probe.jl
+
+  turing:
+    name: Turing on head
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ env.HEAD }}
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          mkdir env
+          julia --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add([PackageSpec(name="Turing"), PackageSpec(name="AbstractMCMC", version="5.20"), PackageSpec(name="MCMCChains"), PackageSpec(name="InferenceObjects"), PackageSpec(name="PosteriorStats"), PackageSpec(name="Random"), PackageSpec(name="LinearAlgebra")])
+            try
+                Pkg.add("ArviZ")
+            catch e
+                println("ArviZ did not resolve: ", first(sprint(showerror, e), 400))
+            end
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
+      - name: Probe
+        run: julia --project=env fixtures/dynamicppl-1569-turing.jl
+
+  mutants:
+    name: tests with ${{ matrix.mutant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mutant: [none, no-rename, no-times, no-permute, no-draw-coord, no-iter-check, no-size-check, no-collide-check, pad-zero, no-group-check, no-checked-stats, no-shape-check, pad-params]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ env.HEAD }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Apply mutant
+        run: |
+          e=ext/DynamicPPLInferenceObjectsExt.jl
+          case "${{ matrix.mutant }}" in
+            none) ;;
+            no-rename) sed -i 's/get(STAT_NAMES, k, k) => _checked(k, v)/k => _checked(k, v)/' $e ;;
+            no-times) sed -i 's/if !any(ismissing, times)/if false/' $e ;;
+            no-permute) sed -i 's/return permutedims(array, (n - 1, n, 1:(n - 2)...))/return array/' $e ;;
+            no-draw-coord) sed -i 's/coords=(; draw=output.iterations, pairs(coords)...),/coords,/' $e ;;
+            no-iter-check) sed -i 's/value.iterations == output.iterations && size(value) == size(output) || throw(/size(value) == size(output) || throw(/' $e ;;
+            no-size-check) sed -i 's/value.iterations == output.iterations && size(value) == size(output) || throw(/value.iterations == output.iterations || throw(/' $e ;;
+            no-collide-check) sed -i 's/allunique(map(first, stats)) || throw(/true || throw(/' $e ;;
+            pad-zero) sed -i 's/return replace(vals, missing => NaN)/return replace(vals, missing => 0.0)/' $e ;;
+            no-group-check) sed -i 's/group === :posterior ||/true ||/' $e ;;
+            no-checked-stats) sed -i 's/get(STAT_NAMES, k, k) => _checked(k, v)/get(STAT_NAMES, k, k) => v/' $e ;;
+            no-shape-check) sed -i 's/allequal(map(size, vals)) ||/true ||/' $e ;;
+            pad-params) sed -i 's/_stack(map(_params, output.samples));/_stack(map(_params, output.samples); pad=true);/' $e ;;
+          esac
+          git diff
+          test "${{ matrix.mutant }}" = none || ! git diff --quiet
+      - name: Run the extension tests
+        run: |
+          julia --project=test -e '
+            using Pkg
+            Pkg.instantiate()
+            Pkg.status("InferenceObjects")
+            using Test
+            @testset "idata" begin
+                include(joinpath(pwd(), "test", "ext", "DynamicPPLInferenceObjectsExt.jl"))
+            end'

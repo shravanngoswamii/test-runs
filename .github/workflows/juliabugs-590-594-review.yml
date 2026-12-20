@@ -1,0 +1,113 @@
+name: Review JuliaBUGS 590 and 594
+
+on:
+  push:
+    branches: [sg/review-juliabugs-590-594]
+    paths:
+      - fixtures/juliabugs-590-594-probe.jl
+      - .github/workflows/juliabugs-590-594-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+        pr: ['590', '594']
+        include:
+          - pr: '590'
+            base: f205dbef4825bc98a0ac1fa96f0e5c99dc600b17
+            head: 94329f5a4ec8ed6a98952b5c3434ea7c7e0f9465
+            test_args: elementary
+          - pr: '594'
+            base: afb057a14faa7cbcb682fd2785c04625bc391b7a
+            head: 859eb9145dad2465a86c6f32310c6b94866beade
+            test_args: model/bugsmodel.jl
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/JuliaBUGS.jl
+          fetch-depth: 0
+          path: base
+          persist-credentials: false
+      - name: Check out the PR head and base
+        shell: bash
+        run: |
+          git -C base fetch -q origin "pull/${{ matrix.pr }}/head:pr"
+          cp -r base head
+          git -C base checkout -q ${{ matrix.base }}
+          git -C head checkout -q ${{ matrix.head }}
+          git -C head merge-base --is-ancestor ${{ matrix.base }} HEAD && echo "base is an ancestor of head"
+          echo "base $(git -C base rev-parse HEAD) head $(git -C head rev-parse HEAD)" | tee revisions.log
+          git -C head diff --stat ${{ matrix.base }} HEAD | tee -a revisions.log
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Base
+        shell: bash
+        run: |
+          julia --version | tee versions.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="base/JuliaBUGS"))
+            Pkg.add(["AbstractPPL", "Distributions", "StableRNGs", "SpecialFunctions"])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee base-setup.log
+          cp env/Manifest.toml base-manifest.toml
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env fixtures/juliabugs-590-594-probe.jl > base.out 2>&1 || status=$?
+          echo "exit $status" >> base.out
+          cat base.out
+      - name: Head with the same resolved dependencies
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="head/JuliaBUGS"); preserve=Pkg.PRESERVE_ALL)
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee head-setup.log
+          cp env/Manifest.toml head-manifest.toml
+          diff base-manifest.toml head-manifest.toml | tee manifest-diff.log || true
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env fixtures/juliabugs-590-594-probe.jl > head.out 2>&1 || status=$?
+          echo "exit $status" >> head.out
+          cat head.out
+          diff base.out head.out | tee probe-diff.log || true
+      - name: The PR tests on base code and on the head
+        shell: bash
+        run: |
+          for f in $(git -C head diff --name-only ${{ matrix.base }} HEAD -- JuliaBUGS/test); do
+            cp "head/$f" "base/$f"
+            echo "copied $f to base" | tee -a regression.log
+          done
+          for rev in base head; do
+            status=0
+            julia --startup-file=no --project="$rev/JuliaBUGS" -e '
+              using Pkg
+              Pkg.test(; test_args=[ARGS[1]], julia_args=["--depwarn=yes"])
+            ' "${{ matrix.test_args }}" > "$rev-tests.log" 2>&1 || status=$?
+            echo "exit $status" >> "$rev-tests.log"
+            echo "== $rev" | tee -a regression.log
+            grep -E "Test Summary|Pass|Fail|Error|exit [0-9]" "$rev-tests.log" | tail -30 | tee -a regression.log
+          done
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-${{ matrix.pr }}-${{ matrix.julia }}
+          path: |
+            *.log
+            *.out
+            *-manifest.toml

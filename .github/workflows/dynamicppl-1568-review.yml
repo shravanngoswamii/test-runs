@@ -1,0 +1,134 @@
+name: DynamicPPL 1568 review
+
+on:
+  push:
+    branches: [sg/review-dynamicppl-1568]
+    paths:
+      - fixtures/dynamicppl-1568-probe.jl
+      - fixtures/dynamicppl-1568-turing.jl
+      - .github/workflows/dynamicppl-1568-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE: 13dd27f247476ec5f3f276ed69e6ce3e13b6a12c
+  HEAD: c2037bc0fe0c59935c9123cf5f53205ceef675bc
+  JULIA_NUM_THREADS: '2'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: probe ${{ matrix.side }} MCMCChains ${{ matrix.mcc }} Julia ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: base, mcc: '7', version: '1'}
+          - {side: head, mcc: '7', version: '1'}
+          - {side: head, mcc: '8.2', version: '1'}
+          - {side: head, mcc: '8.2', version: '1.10'}
+          - {side: head, mcc: '8.1', version: '1'}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ matrix.side == 'base' && env.BASE || env.HEAD }}
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          mkdir env
+          MCC="${{ matrix.mcc }}" julia --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add([PackageSpec(name="AbstractMCMC", version="5.20"), PackageSpec(name="MCMCChains", version=ENV["MCC"]), PackageSpec(name="Distributions"), PackageSpec(name="Random"), PackageSpec(name="Test"), PackageSpec(name="LinearAlgebra")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
+      - name: Probe
+        run: julia --project=env fixtures/dynamicppl-1568-probe.jl
+
+  turing:
+    name: Turing on ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ matrix.side == 'base' && env.BASE || env.HEAD }}
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          mkdir env
+          julia --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add([PackageSpec(name="Turing"), PackageSpec(name="AbstractMCMC", version="5.20"), PackageSpec(name="MCMCChains"), PackageSpec(name="Random"), PackageSpec(name="LinearAlgebra")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
+      - name: Probe
+        run: julia --project=env fixtures/dynamicppl-1568-turing.jl
+
+  mutants:
+    name: tests with ${{ matrix.mutant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mutant: [none, predict-no-tag, pointwise-no-tag, keep-missing, no-stat-flatten, any-empty, no-real-check, always-split, never-split]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ env.HEAD }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Apply mutant
+        run: |
+          c=src/chains.jl
+          e=ext/DynamicPPLMCMCChainsExt.jl
+          case "${{ matrix.mutant }}" in
+            none) ;;
+            predict-no-tag) sed -i 's/return AbstractMCMC.SamplingOutput(predictions, chain)/return AbstractMCMC.SamplingOutput(predictions; iterations=chain.iterations)/' $c ;;
+            pointwise-no-tag) sed -i 's/return AbstractMCMC.SamplingOutput(densities, chain)/return AbstractMCMC.SamplingOutput(densities; iterations=chain.iterations)/' $c ;;
+            keep-missing) sed -i 's/leaves = \[leaf for leaf in leaves if !ismissing(last(leaf))\]/leaves = collect(leaves)/' $c ;;
+            no-stat-flatten) sed -i 's/if !all(stat -> stat isa Union{Real,Missing}, stats)/if false/' $c ;;
+            any-empty) sed -i 's/values = isempty(leaves) ? Union{}\[\] : map(last, leaves)/values = map(last, leaves)/' $c ;;
+            no-real-check) sed -i '/eltype(values) <: Real ||/,+1d' $c ;;
+            always-split) sed -i 's/if any(leaf -> first(leaf) in taken, leaves)/if false/' $e ;;
+            never-split) sed -i 's/if any(leaf -> first(leaf) in taken, leaves)/if true/' $e ;;
+          esac
+          git diff
+          test "${{ matrix.mutant }}" = none || ! git diff --quiet
+      - name: Run the chains tests
+        run: |
+          julia --project=test -e '
+            using Pkg
+            Pkg.instantiate()
+            Pkg.status("MCMCChains")
+            using Test
+            @testset "chains" begin
+                include(joinpath(pwd(), "test", "chains.jl"))
+                include(joinpath(pwd(), "test", "ext", "DynamicPPLMCMCChainsExt.jl"))
+            end'

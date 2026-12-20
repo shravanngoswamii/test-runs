@@ -43,6 +43,9 @@ show_case("chainscat(only_x, eleven_more)", () -> chainscat(only_x, eleven_more)
 show_case("chainscat(chn, with_lp) internals", () -> chainscat(chn, with_lp))
 show_case("chainscat(chn, two_chains)", () -> chainscat(chn, two_chains))
 show_case("vcat range check first", () -> vcat(chn, longer))
+y3 = Chains(rand(10, 4, 1), [:x; ys(1:3)])
+show_case("chainscat(chn, longer, y3)", () -> chainscat(chn, longer, y3))
+show_case("chainsstack([longer, chn, y3])", () -> chainsstack([longer, chn, y3]))
 
 println("\n## Controls that should still work")
 same = Chains(reshape(collect(1.0:20.0), 10, 2, 1), [:x, Symbol("y[1]")])
@@ -94,3 +97,12 @@ for (label, ensemble) in (("MCMCSerial", MCMCSerial()), ("MCMCThreads", MCMCThre
     ctrl = sample(Xoshiro(1), DimModel(), DimSampler(0.0), ensemble, 5, 2; chain_type=Chains, progress=false)
     println(rpad("$label fixed-size control", 34), " => size=", size(ctrl), " sum=", round(sum(skipmissing(ctrl.value.data)); digits=6))
 end
+
+println("\n## @test_throws with a message pattern")
+using Test
+ts = Test.DefaultTestSet("pattern")
+Test.push_testset(ts)
+@test_throws "not in all chains: y[2]." chainscat(chn, longer)
+@test_throws "different order" chainscat(chn, reordered)
+Test.pop_testset()
+println("results: ", [typeof(r).name.name for r in ts.results])

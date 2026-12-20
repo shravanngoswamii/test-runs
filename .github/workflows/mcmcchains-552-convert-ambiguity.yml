@@ -1,0 +1,87 @@
+name: MCMCChains 552 convert against DynamicPPL
+
+on:
+  push:
+    branches: [sg/review-mcmcchains-552-convert]
+    paths:
+      - fixtures/mcmcchains-552-convert-ambiguity.jl
+      - .github/workflows/mcmcchains-552-convert-ambiguity.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MCMCCHAINS_PR: e4a1ae89bdd7a9de9d4a47c244c4ac685dc3583c
+  MCMCCHAINS_MAIN: 17423dd
+  DYNAMICPPL_MAIN: 1e184d21
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10.8', '1']
+        variant: [ext-kept-pr, ext-removed-pr, ext-removed-main]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          fetch-depth: 0
+          path: mcmcchains
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          fetch-depth: 0
+          path: dynamicppl
+          persist-credentials: false
+      - name: Prepare revisions
+        shell: bash
+        run: |
+          git -C mcmcchains fetch -q origin pull/552/head
+          if [ "${{ matrix.variant }}" = ext-removed-main ]; then
+            git -C mcmcchains checkout -q "$MCMCCHAINS_MAIN"
+          else
+            git -C mcmcchains checkout -q "$MCMCCHAINS_PR"
+          fi
+          git -C dynamicppl checkout -q "$DYNAMICPPL_MAIN"
+          p=dynamicppl/Project.toml
+          if [ "${{ matrix.variant }}" = ext-kept-pr ]; then
+            sed -i -E 's/^MCMCChains = "6, 7"$/MCMCChains = "6, 7, 8"/' $p
+          else
+            sed -i -E '/^MCMCChains = "c7f686f2-ff18-58e9-bc7b-31028e88f75d"$/d; /^DynamicPPLMCMCChainsExt = /d; /^MCMCChains = "6, 7"$/d' $p
+          fi
+          echo "MCMCChains $(git -C mcmcchains rev-parse HEAD)" | tee revisions.log
+          echo "DynamicPPL $(git -C dynamicppl rev-parse HEAD)" | tee -a revisions.log
+          git -C dynamicppl diff | tee -a revisions.log
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v3
+      - name: Probe
+        shell: bash
+        run: |
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop([PackageSpec(path="mcmcchains"), PackageSpec(path="dynamicppl")])
+            Pkg.add([PackageSpec(name="AbstractMCMC", version="5.20.0"), PackageSpec(name="Distributions"), PackageSpec(name="Random"), PackageSpec(name="Test")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee setup.log
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env fixtures/mcmcchains-552-convert-ambiguity.jl > probe.out 2>&1 || status=$?
+          echo "exit $status" >> probe.out
+          cat probe.out
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: probe-${{ matrix.variant }}-${{ matrix.julia }}
+          path: |
+            *.log
+            *.out

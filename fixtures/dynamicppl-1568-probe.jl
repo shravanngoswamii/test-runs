@@ -1,4 +1,4 @@
-using DynamicPPL, Distributions, MCMCChains, AbstractMCMC, Random, Test, LinearAlgebra
+using DynamicPPL, Distributions, MCMCChains, AbstractMCMC, Random, Test, LinearAlgebra, Statistics
 using AbstractMCMC: SamplingOutput
 using DynamicPPL: ParamsWithStats, VarNamedTuple
 
@@ -76,7 +76,7 @@ if HAS8
 end
 
 println("\n# predict and pointwise keep the tag")
-pm = demo([missing, missing])
+pm = demo(missing)
 @t "predict tag" AbstractMCMC._tag(predict(Xoshiro(1), pm, out))
 @t "predict iterations" predict(Xoshiro(1), pm, out).iterations
 @t "predict sampling_stats" predict(Xoshiro(1), pm, out).sampling_stats
@@ -142,6 +142,55 @@ end
 vary = SamplingOutput(reshape([draws(1, 1; d=1)[1], draws(1, 1; d=2)[1]], 2, 1); tag=TAG)
 @t "x of length 1 then 2" both(vary)
 HAS8 && @t "x of length 1 then 2: values equal" isequal(Chains(vary).value.data, convert(Chains, vary).value.data)
+
+println("\n# each path alone")
+for (label, o) in (
+    ("String stat", one(VarNamedTuple(; x=1.0), (; note="a"))),
+    ("param lp and stat lp", one(VarNamedTuple(; lp=1.0), (; lp=-1.0))),
+    ("missing param", one(VarNamedTuple(; a=missing, m=1.0))),
+    ("empty VarNamedTuple", SamplingOutput(fill(VarNamedTuple(), 2, 1); tag=TAG)),
+)
+    HAS8 && @t "$label: Chains" names(Chains(o))
+    @t "$label: convert" names(convert(Chains, o))
+end
+
+println("\n# integer and float parameters together")
+function mixed(n, k)
+    rng = Xoshiro(2)
+    return SamplingOutput(
+        [
+            ParamsWithStats(
+                VarNamedTuple(; k=rand(rng, 1:5), x=randn(rng, 50)),
+                (; lp=-rand(rng), n_steps=3, is_accept=true),
+            ) for _ in 1:n, _ in 1:k
+        ];
+        tag=TAG,
+    )
+end
+floats = SamplingOutput(draws(1000, 4; d=50); tag=TAG)
+mix = mixed(1000, 4)
+@t "flat values eltype, mixed" eltype(AbstractMCMC.to_samples(FLAT, mix)[1, 1].params.values)
+@t "flat values eltype, floats" eltype(AbstractMCMC.to_samples(FLAT, floats)[1, 1].params.values)
+@t "convert eltype, mixed" eltype(convert(Chains, mix).value)
+if HAS8
+    @t "Chains eltype, mixed" eltype(Chains(mix).value)
+    @t "Chains eltype, floats" eltype(Chains(floats).value)
+    @t "values equal, mixed" Chains(mix).value.data == convert(Chains, mix).value.data
+    for (label, f) in (
+        ("summarystats", summarystats), ("quantile", quantile), ("ess", ess), ("rhat", rhat), ("hpd", hpd), ("mean", mean),
+    )
+        f(Chains(mix)); f(convert(Chains, mix))
+        @t "$label seconds, Chains(mix)" round(minimum(@elapsed(f(Chains(mix))) for _ in 1:3); digits=3)
+        @t "$label seconds, convert(mix)" round(minimum(@elapsed(f(convert(Chains, mix))) for _ in 1:3); digits=3)
+    end
+    cm = Chains(mix)
+    cc = convert(Chains, mix)
+    @t "summarystats seconds, Chains built" round(minimum(@elapsed(summarystats(cm)) for _ in 1:3); digits=3)
+    @t "summarystats seconds, convert built" round(minimum(@elapsed(summarystats(cc)) for _ in 1:3); digits=3)
+    @t "summarystats equal" isequal(summarystats(cm).nt.mean, summarystats(cc).nt.mean)
+    @t "Chains(mix) seconds" round(minimum(@elapsed(Chains(mix)) for _ in 1:3); digits=3)
+    @t "Chains(floats) seconds" round(minimum(@elapsed(Chains(floats)) for _ in 1:3); digits=3)
+end
 
 println("\n# timing, 1000 x 4 draws with a 50-vector")
 big = SamplingOutput(draws(1000, 4; d=50); tag=TAG)

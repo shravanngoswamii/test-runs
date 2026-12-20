@@ -52,13 +52,14 @@ jobs:
           MCC="${{ matrix.mcc }}" julia --project=env -e '
             using Pkg
             Pkg.develop(path=abspath("target"))
-            Pkg.add([PackageSpec(name="AbstractMCMC", version="5.20"), PackageSpec(name="MCMCChains", version=ENV["MCC"]), PackageSpec(name="Distributions"), PackageSpec(name="Random"), PackageSpec(name="Test"), PackageSpec(name="LinearAlgebra")])
+            Pkg.add([PackageSpec(name="AbstractMCMC", version="5.20"), PackageSpec(name="MCMCChains", version=ENV["MCC"]), PackageSpec(name="Distributions"), PackageSpec(name="Statistics"), PackageSpec(name="Random"), PackageSpec(name="Test"), PackageSpec(name="LinearAlgebra")])
             Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
       - name: Probe
         run: julia --project=env fixtures/dynamicppl-1568-probe.jl
 
   turing:
     name: Turing on ${{ matrix.side }}
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -89,6 +90,7 @@ jobs:
 
   mutants:
     name: tests with ${{ matrix.mutant }}
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:

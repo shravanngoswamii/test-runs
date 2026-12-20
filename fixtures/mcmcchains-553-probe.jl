@@ -76,3 +76,42 @@ ENV["GKSwstype"] = "nul"
 @t "plot(out; seriestype=:traceplot)" typeof(plot(out; seriestype = :traceplot))
 @t "density(out)" typeof(density(out))
 @t "traceplot(out)" typeof(traceplot(out))
+
+println("--- NamedTuple draws")
+nt = [(a = (i, k) == (2, 1) ? missing : 1.0i, b = [i, -k]) for i = 1:3, k = 1:2]
+ref = Array{Union{Missing,Float64}}(undef, 3, 3, 2)
+for i = 1:3, k = 1:2
+    ref[i, :, k] .= (nt[i, k].a, i, -k)
+end
+so_nt = SamplingOutput(nt; iterations = 11:2:15, sampler_states = [:s1, :s2], sampling_stats = [AbstractMCMC.SamplingStats(1.0, 2.0, 1.0), missing])
+@t "nt: values match hand-built array" isequal(Chains(so_nt).value.data, ref)
+@t "nt: names" names(Chains(so_nt))
+@t "nt: sections" keys(Chains(so_nt).name_map), Chains(so_nt).name_map.parameters
+@t "nt: range" range(Chains(so_nt))
+@t "nt: info" Chains(so_nt).info
+@t "nt: convert(Chains, so)" isequal(convert(Chains, so_nt).value.data, ref)
+body_nt = SamplingOutput([(x = randn(),) for _ = 1:100, _ = 1:2]; tag = Tag)
+@t "nt body: summarystats(output)" isequal(summarystats(body_nt).nt, summarystats(Chains(body_nt)).nt)
+@t "nt: Int draws eltype" eltype(Chains(SamplingOutput([(a = i,) for i = 1:3, _ = 1:1])).value)
+@t "nt: zero draws" size(Chains(SamplingOutput(Matrix{@NamedTuple{a::Float64}}(undef, 0, 2))))
+@t "nt: one draw one chain" size(Chains(SamplingOutput(fill((a = 1.0, b = [1.0, 2.0]), 1, 1))))
+@t "nt: names differ between draws" Chains(SamplingOutput(reshape(NamedTuple[(a = 1.0,), (b = 2.0,)], 2, 1)))
+@t "nt: vector lengths differ" Chains(SamplingOutput(reshape([(a = [1.0],), (a = [1.0, 2.0],)], 2, 1)))
+@t "nt: matrix entry" names(Chains(SamplingOutput(fill((x = [1.0 2.0; 3.0 4.0],), 2, 1))))
+@t "nt: nested NamedTuple" names(Chains(SamplingOutput(fill((a = (b = 1.0,),), 2, 1))))
+@t "nt: String entry" Chains(SamplingOutput(fill((a = "s",), 2, 1)))
+hmc = fill((params = [1.0, 2.0], param_names = [:a, :b], stats = (lp = -1.0,)), 3, 1)
+@t "nt: (params, param_names, stats) draw" names(Chains(SamplingOutput(hmc)))
+flat_nt = fill((values = [1.0, 2.0], names = [:a, :b]), 3, 1)
+@t "nt: bare (values, names) draw" names(Chains(SamplingOutput(flat_nt)))
+@t "from_samples(Chains2, draws)" HEAD && AbstractMCMC.from_samples(Chains2, d4) isa Chains2
+
+println("--- cornerplot")
+@t "cornerplot(chn)" typeof(cornerplot(chn))
+@t "cornerplot(out)" typeof(cornerplot(out))
+@t "cornerplot(out, [:y])" typeof(cornerplot(out, [:y]))
+@t "cornerplot(chn, [:y])" typeof(cornerplot(chn, [:y]))
+@t "cornerplot!(out)" typeof(cornerplot!(out))
+@t "cornerplot!(plot, out)" (p = cornerplot(out); cornerplot!(p, out) === p)
+ext = Base.get_extension(MCMCChains, :MCMCChainsStatsPlotsExt)
+@t "ambiguities in StatsPlots ext" length(filter(a -> any(m -> occursin("MCMCChainsStatsPlotsExt", string(m.file)), a), Test.detect_ambiguities(ext, MCMCChains, StatsPlots; recursive = true)))

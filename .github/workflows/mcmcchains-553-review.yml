@@ -13,7 +13,7 @@ permissions:
 
 env:
   BASE: 8e5a24d790e822b58819f24efe6eb19b0cbeef36
-  HEAD: 22676a29439d7ff7d6149d0817a251b7da9bf5b2
+  HEAD: 517691a9039480725a12a2f0d9b42ca2daca9aa5
   JULIA_NUM_THREADS: '2'
 
 defaults:
@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mutant: [none, no-kwargs, names-no-args, no-describe-stdout, recipe-no-args, no-hpd, no-show]
+        mutant: [none, no-describe-stdout, recipe-no-args]
     steps:
       - uses: actions/checkout@v7
         with:

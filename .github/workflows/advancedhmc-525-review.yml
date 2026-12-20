@@ -1,0 +1,112 @@
+name: Review AdvancedHMC 525
+
+on:
+  push:
+    branches: [sg/review-advancedhmc-525]
+    paths:
+      - fixtures/advancedhmc-525-probe.jl
+      - .github/workflows/advancedhmc-525-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PR_HEAD: 2c2874bc910550417f3ea83bdfd0aa858c4237b1
+  MAIN: d84d575f83c83641d6c95d92de85f181d696cb3e
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+  AHMC_TEST_GROUP: AdvancedHMC
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['min', '1']
+        comparison: [original, rebased]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/AdvancedHMC.jl
+          fetch-depth: 0
+          path: base
+          persist-credentials: false
+      - name: Build base and head checkouts
+        shell: bash
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git -C base fetch -q origin pull/525/head:pr
+          cp -r base head
+          if [ "${{ matrix.comparison }}" = original ]; then
+            git -C base checkout -q "$(git -C base merge-base "$MAIN" "$PR_HEAD")"
+            git -C head checkout -q "$PR_HEAD"
+          else
+            git -C base checkout -q "$MAIN"
+            git -C head checkout -q "$MAIN"
+            git -C head merge --no-edit "$PR_HEAD" || {
+              git -C head checkout --ours HISTORY.md Project.toml
+              git -C head add HISTORY.md Project.toml
+              git -C head commit -q --no-edit
+            }
+          fi
+          echo "base $(git -C base rev-parse HEAD)" | tee revisions.log
+          echo "head $(git -C head rev-parse HEAD)" | tee -a revisions.log
+          git -C head diff "$(git -C base rev-parse HEAD)" -- src test | tee -a revisions.log
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.julia }}
+          project: base
+      - uses: julia-actions/cache@v3
+      - name: Probe on base, then head with the same resolved dependencies
+        shell: bash
+        run: |
+          julia --version | tee versions.log
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="base"))
+            Pkg.add(["ForwardDiff", "Distributions", "Random", "Statistics"])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)
+          ' 2>&1 | tee base-setup.log
+          cp env/Manifest.toml base-manifest.toml
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env fixtures/advancedhmc-525-probe.jl > base.out 2>&1 || status=$?
+          echo "exit $status" >> base.out
+          cat base.out
+          julia --startup-file=no --project=env -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path="head"); preserve=Pkg.PRESERVE_ALL)
+          ' 2>&1 | tee head-setup.log
+          cp env/Manifest.toml head-manifest.toml
+          diff base-manifest.toml head-manifest.toml | tee manifest-diff.log || true
+          status=0
+          julia --startup-file=no --depwarn=yes --project=env fixtures/advancedhmc-525-probe.jl > head.out 2>&1 || status=$?
+          echo "exit $status" >> head.out
+          cat head.out
+          diff base.out head.out | tee probe-diff.log || true
+      - name: Package tests on base and head
+        shell: bash
+        run: |
+          for rev in base head; do
+            status=0
+            julia --startup-file=no --project="$rev" -e '
+              using Pkg
+              Pkg.test(; julia_args=["--depwarn=yes"])
+            ' > "$rev-suite.log" 2>&1 || status=$?
+            echo "exit $status" >> "$rev-suite.log"
+            echo "== $rev" | tee -a suite-summary.log
+            grep -a -E "Test Failed|Evaluated|Expression:|\.jl:[0-9]+$|Fail|Error During|exit [0-9]" "$rev-suite.log" | head -60 | tee -a suite-summary.log
+          done
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-${{ matrix.comparison }}-${{ matrix.julia }}
+          path: |
+            *.log
+            *.out
+            *-manifest.toml

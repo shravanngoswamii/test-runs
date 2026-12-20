@@ -1,0 +1,125 @@
+name: MCMCChains 553 review
+
+on:
+  push:
+    branches: [sg/review-mcmcchains-553]
+    paths:
+      - fixtures/mcmcchains-553-probe.jl
+      - .github/workflows/mcmcchains-553-review.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE: 8e5a24d790e822b58819f24efe6eb19b0cbeef36
+  HEAD: d62ca99e7cf858f39cd5d7e1dc812887a6ed5f66
+  JULIA_NUM_THREADS: '2'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: probe ${{ matrix.side }} on Julia ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+        version: ['1.10', '1']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ matrix.side == 'base' && env.BASE || env.HEAD }}
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          mkdir env
+          julia --project=env -e '
+            using Pkg
+            Pkg.develop(path=abspath("target"))
+            Pkg.add([PackageSpec(name="AbstractMCMC", version=v"5.20.0"), PackageSpec(name="StatsPlots"), PackageSpec(name="Statistics"), PackageSpec(name="Random"), PackageSpec(name="Test")])
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
+      - name: Probe
+        run: julia --project=env fixtures/mcmcchains-553-probe.jl
+
+  mutants:
+    name: tests with ${{ matrix.mutant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mutant: [none, no-kwargs, names-no-args, no-describe-stdout, recipe-no-args, no-hpd, no-show]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Apply mutant
+        run: |
+          f=src/sampling_output.jl
+          case "${{ matrix.mutant }}" in
+            none) ;;
+            no-kwargs) sed -i 's/= \$f(Chains(output); kw...)/= $f(Chains(output))/' $f ;;
+            names-no-args) sed -i 's/names(Chains(output), args...)/names(Chains(output))/' $f ;;
+            no-describe-stdout) sed -i '/^DataAPI.describe(output::Chains2; kw...)/d' $f ;;
+            recipe-no-args) sed -i 's/(Chains(output), args...)$/(Chains(output),)/' $f ;;
+            no-hpd) sed -i '/^    :hpd,$/d' $f ;;
+            no-show) sed -i '/^Base.show(io::IO, ::Type{Chains2})/d' $f ;;
+          esac
+          git diff --stat
+          git diff
+      - name: Run the sampling output tests
+        run: |
+          julia --project=test -e '
+            using Pkg
+            Pkg.develop(path=pwd())
+            Pkg.instantiate()
+            using MCMCChains, Test
+            @testset "sampling output" begin
+                include(joinpath(pwd(), "test", "sampling_output_tests.jl"))
+            end'
+
+  docs:
+    name: docs ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [head, without-docs-block-lines]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/MCMCChains.jl
+          ref: ${{ env.HEAD }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Drop the two added lines
+        if: matrix.variant == 'without-docs-block-lines'
+        run: |
+          sed -i '/^Chains2$/d; /^MCMCChains.MCMCChainsTag$/d' docs/src/getting-started.md
+          git diff
+      - name: Build docs
+        run: |
+          julia --project=docs -e '
+            using Pkg
+            Pkg.develop(path=pwd())
+            Pkg.instantiate()'
+          julia --project=docs docs/make.jl

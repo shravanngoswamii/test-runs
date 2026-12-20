@@ -77,7 +77,7 @@ jobs:
             no-kwargs) sed -i 's/= \$f(Chains(output); kw...)/= $f(Chains(output))/' $f ;;
             names-no-args) sed -i 's/names(Chains(output), args...)/names(Chains(output))/' $f ;;
             no-describe-stdout) sed -i '/^DataAPI.describe(output::Chains2; kw...)/d' $f ;;
-            recipe-no-args) sed -i 's/(Chains(output), args...)$/(Chains(output),)/' $f ;;
+            recipe-no-args) sed -i '/^@recipe/s/(Chains(output), args...)$/(Chains(output),)/' $f ;;
             no-hpd) sed -i '/^    :hpd,$/d' $f ;;
             no-show) sed -i '/^Base.show(io::IO, ::Type{Chains2})/d' $f ;;
           esac

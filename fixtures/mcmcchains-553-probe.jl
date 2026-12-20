@@ -10,7 +10,7 @@ macro t(label, ex)
         catch e
             string("ERR ", first(sprint(showerror, e), 110))
         end
-        println(rpad($label, 40), first(replace(r, "\n" => " "), 150))
+        println(rpad($(esc(label)), 40), first(replace(r, "\n" => " "), 150))
     end
 end
 

@@ -188,6 +188,11 @@ if HAS8
     @t "summarystats seconds, Chains built" round(minimum(@elapsed(summarystats(cm)) for _ in 1:3); digits=3)
     @t "summarystats seconds, convert built" round(minimum(@elapsed(summarystats(cc)) for _ in 1:3); digits=3)
     @t "summarystats equal" isequal(summarystats(cm).nt.mean, summarystats(cc).nt.mean)
+    for col in (:mean, :std, :mcse, :ess_bulk, :ess_tail, :rhat)
+        a = getproperty(summarystats(cm).nt, col)
+        b = getproperty(summarystats(cc).nt, col)
+        @t "summarystats $col: eltypes, max abs diff" (eltype(a), eltype(b), maximum(abs, a .- b))
+    end
     @t "Chains(mix) seconds" round(minimum(@elapsed(Chains(mix)) for _ in 1:3); digits=3)
     @t "Chains(floats) seconds" round(minimum(@elapsed(Chains(floats)) for _ in 1:3); digits=3)
 end

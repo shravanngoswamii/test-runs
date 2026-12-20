@@ -2,7 +2,7 @@ name: MCMCChains 550 review
 
 on:
   push:
-    branches: [sg/review-mcmcchains-550]
+    branches: [sg/review-mcmcchains-550-on-main]
     paths:
       - fixtures/mcmcchains-550-probe.jl
       - .github/workflows/mcmcchains-550-review.yml

@@ -1,0 +1,30 @@
+name: MCMCChains join names
+
+on:
+  push:
+    branches: [sg/mcmcchains-join-names]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests julia ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1', 'min']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/MCMCChains.jl
+          ref: sg/join-differing-names
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1

@@ -1,0 +1,21 @@
+name: Turing without FlexiChains
+on:
+  push:
+    branches: [sg/turing-without-flexichains]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with: {version: '1'}
+      - uses: julia-actions/cache@v3
+      - run: |
+          git clone -q https://github.com/TuringLang/Turing.jl turing
+          git -C turing checkout -q 7fc067e5
+          bash fixtures/patch_turing.sh turing
+          julia --project=env -e 'using Pkg; Pkg.develop(path="turing"); Pkg.add("MCMCChains"); Pkg.status(["Turing", "DynamicPPL", "MCMCChains", "FlexiChains", "AbstractMCMC", "AdvancedHMC", "AdvancedMH"]; mode=PKGMODE_MANIFEST)'
+          julia --project=env -t 3 fixtures/turing_mcmcchains.jl

@@ -1,4 +1,5 @@
-using AbstractMCMC, Distributions, DynamicPPL, MCMCChains
+using DynamicPPL, Distributions, MCMCChains
+using AbstractMCMC: AbstractMCMC
 
 @model function f()
     k ~ Categorical([0.5, 0.5])

@@ -1,0 +1,30 @@
+name: DynamicPPL InferenceData issues
+on:
+  push:
+    branches: [sg/dynamicppl-inferencedata-issues]
+permissions:
+  contents: read
+jobs:
+  repl:
+    name: ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [merged, padded]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: {repository: TuringLang/DynamicPPL.jl, ref: 15dc82632813fbe0e012b8773b0ec28f5424d791, path: target}
+      - uses: actions/checkout@v7
+        with: {repository: TuringLang/Turing.jl, ref: 90bde65370a11a508bfcb967dcaebbcb0439fb3f, path: turing}
+      - if: matrix.side == 'padded'
+        run: python3 fixtures/apply_pad.py
+      - uses: julia-actions/setup-julia@v3
+        with: {version: '1'}
+      - uses: julia-actions/cache@v3
+      - run: |
+          julia --project=env -e 'using Pkg; Pkg.develop([PackageSpec(path=abspath("target")), PackageSpec(path=abspath("turing"))]); Pkg.add(["AbstractMCMC", "InferenceObjects", "SliceSampling", "Random"]); Pkg.status()'
+          julia --project=env fixtures/repl.jl fixtures/first_draw.jl & julia --project=env fixtures/repl.jl fixtures/prior.jl > prior.txt 2>&1 & wait
+          echo "######## prior"; cat prior.txt

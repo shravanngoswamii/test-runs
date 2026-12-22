@@ -1,0 +1,31 @@
+name: Turing with DynamicPPL 0.42.15
+on:
+  push:
+    branches: [sg/dynamicppl-inferencedata-issues]
+permissions:
+  contents: read
+jobs:
+  registered:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: turing, add: '"Turing", "InferenceObjects", "SliceSampling", "AbstractMCMC", "Random"', run: 'first_draw prior'}
+          - {name: chains, add: '"DynamicPPL", "MCMCChains", "Distributions", "AbstractMCMC", "Random"', run: 'real'}
+          - {name: turing with MCMCChains 8, add: '"Turing", PackageSpec(name="MCMCChains", version="8")', run: ''}
+          - {name: turing newest with MCMCChains, add: '"Turing", "MCMCChains"', run: ''}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with: {version: '1'}
+      - uses: julia-actions/cache@v3
+        if: matrix.run != ''
+      - env:
+          JULIA_PKG_PRECOMPILE_AUTO: ${{ matrix.run != '' && '1' || '0' }}
+        run: |
+          julia --project=env -e 'using Pkg; s(x::String) = PackageSpec(name=x); s(x) = x; try Pkg.add([s(x) for x in Any[${{ matrix.add }}]]) catch e; println("RESOLVE ERROR"); showerror(stdout, e); println() end; Pkg.status(["Turing", "DynamicPPL", "MCMCChains", "InferenceObjects", "FlexiChains", "AdvancedHMC", "AdvancedMH"]; mode=PKGMODE_MANIFEST)' || true
+          for f in ${{ matrix.run }}; do julia --project=env fixtures/repl.jl fixtures/$f.jl > $f.txt 2>&1 & done; wait
+          for f in ${{ matrix.run }}; do echo "######## $f"; cat $f.txt; done

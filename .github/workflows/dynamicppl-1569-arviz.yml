@@ -1,0 +1,51 @@
+name: DynamicPPL 1569 InferenceData
+on:
+  push:
+    branches: [sg/review-dynamicppl-1569-arviz]
+permissions:
+  contents: read
+env:
+  HEAD: 15dc82632813fbe0e012b8773b0ec28f5424d791
+jobs:
+  probe:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: convert, julia: '1', add: '["MCMCChains@8.2", "MCMCDiagnosticTools", "NCDatasets", "PosteriorStats"]', run: 'julia --project=env fixtures/convert.jl'}
+          - {name: turing, julia: '1', add: '["MCMCDiagnosticTools", "NCDatasets", "PosteriorStats", "SliceSampling", "AdvancedHMC", "AdvancedMH"]', run: 'julia --project=env fixtures/turing.jl'}
+          - {name: mutants 0, julia: '1', add: '[]', run: 'python3 fixtures/mutants.py 0 3'}
+          - {name: mutants 1, julia: '1', add: '[]', run: 'python3 fixtures/mutants.py 1 3'}
+          - {name: mutants 2, julia: '1', add: '[]', run: 'python3 fixtures/mutants.py 2 3'}
+          - {name: minimum, julia: '1.10', add: '["InferenceObjects@0.4.0"]', run: 'julia --project=env target/test/ext/DynamicPPLInferenceObjectsExt.jl'}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: {repository: TuringLang/DynamicPPL.jl, ref: '${{ env.HEAD }}', path: target}
+      - uses: actions/checkout@v7
+        if: matrix.name == 'turing'
+        with: {repository: TuringLang/Turing.jl, ref: 90bde65370a11a508bfcb967dcaebbcb0439fb3f, path: turing}
+      - uses: julia-actions/setup-julia@v3
+        with: {version: '${{ matrix.julia }}'}
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        env:
+          ADD: ${{ matrix.add }}
+        run: |
+          julia --project=env -e '
+            using Pkg
+            specs = [m[1] => m[2] for m in eachmatch(r"\"([A-Za-z]+)@?([0-9.]*)\"", ENV["ADD"])]
+            any(==("InferenceObjects") ∘ first, specs) || push!(specs, "InferenceObjects" => "")
+            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing") if isdir(p)])
+            Pkg.add([isempty(v) ? PackageSpec(name=String(n)) : PackageSpec(name=String(n), version=String(v)) for (n, v) in specs])
+            Pkg.add(["AbstractMCMC", "AbstractPPL", "Distributions", "LinearAlgebra", "Random", "Test"])
+            Pkg.status()'
+      - run: ${{ matrix.run }}
+      - name: Open the files in Python ArviZ
+        if: matrix.name == 'turing' && always()
+        run: |
+          python3 -m pip install -q --break-system-packages "arviz[matplotlib]" netcdf4 h5netcdf matplotlib
+          python3 fixtures/arviz.py out/*.nc

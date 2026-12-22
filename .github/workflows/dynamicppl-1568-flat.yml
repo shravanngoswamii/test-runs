@@ -55,13 +55,19 @@ jobs:
           repository: TuringLang/AdvancedHMC.jl
           ref: v0.8.8
           path: ahmc
+      - uses: actions/checkout@v7
+        if: matrix.probe == 'turing'
+        with:
+          repository: TuringLang/AdvancedMH.jl
+          ref: v0.8.10
+          path: amh
       - name: Let Turing resolve with MCMCChains 8
         if: matrix.probe == 'turing'
         run: |
           grep -n '^MCMCChains = ' flexi/Project.toml
           sed -i -E 's/^MCMCChains = "([0-9].*)"$/MCMCChains = "\1, 8"/' flexi/Project.toml
-          grep -n '^MCMCChains = ' ahmc/Project.toml
-          sed -i -E 's/^MCMCChains = "([0-9].*)"$/MCMCChains = "\1, 8"/' ahmc/Project.toml
+          sed -i -E 's/^MCMCChains = "([0-9].*)"$/MCMCChains = "\1, 8"/' ahmc/Project.toml amh/Project.toml
+          grep -n '^MCMCChains = ' */Project.toml
           sed -i 's/^MCMCChains = "5, 6, 7"$/MCMCChains = "5, 6, 7, 8"/' turing/Project.toml
           git -C turing diff --exit-code && exit 1 || true
       - name: Promote the flat values
@@ -84,7 +90,7 @@ jobs:
         run: |
           julia --project=env -e '
             using Pkg
-            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing", "flexi", "ahmc") if isdir(p)])
+            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing", "flexi", "ahmc", "amh") if isdir(p)])
             Pkg.add([(n = String.(split(s, "@")); length(n) == 1 ? PackageSpec(name=n[1]) : PackageSpec(name=n[1], version=n[2])) for s in String[${{ matrix.add }}]])
             Pkg.add(["Random", "LinearAlgebra", "Test"])
             Pkg.status()'

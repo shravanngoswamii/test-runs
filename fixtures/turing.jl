@@ -26,6 +26,7 @@ for (label, file, model, spl, kw) in (
     ("external slice", "", e, externalsampler(RandPermGibbs(SliceSteppingOut(2.0))), (;)),
     ("Gibbs PG + HMC", "", x, Gibbs(:k => PG(10), :m => HMC(0.1, 5)), (;)), ("Gibbs NUTS + MH", "", e, Gibbs((:μ, :τ) => MH(), :θ => NUTS()), (;)),
 )
+    label in ("NUTS", "NUTS, discard_adapt=false", "HMC", "external slice", "Emcee") || continue
     println("\n# ", label)
     o = try
         Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do

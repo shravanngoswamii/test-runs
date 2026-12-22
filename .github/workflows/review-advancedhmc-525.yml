@@ -1,7 +1,7 @@
 name: Review AdvancedHMC 525
 on:
   push:
-    branches: [sg/review-advancedhmc-525]
+    branches: [sg/review-advancedhmc-525-main-0.9.1]
 permissions:
   contents: read
 jobs:

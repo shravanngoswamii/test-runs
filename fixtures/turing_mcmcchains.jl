@@ -18,8 +18,9 @@ G = gauss(1.0)
 check(name, f) = try
     println("PASS  ", rpad(name, 44), f())
 catch e
-    println("FAIL  ", rpad(name, 44), first(sprint(showerror, e), 300))
+    println("FAIL  ", rpad(name, 44), first(sprint(showerror, e), 160))
 end
+tochains(c) = convert(Chains, c)
 kw = (progress=false, verbose=false)
 spls = ["NUTS" => (M, NUTS(50, 0.8)), "HMC" => (M, HMC(0.05, 5)), "HMCDA" => (M, HMCDA(50, 0.65, 0.3)),
     "MH" => (M, MH()), "ESS" => (G, ESS()), "Prior" => (M, Prior()), "PG" => (D, PG(10)),
@@ -29,9 +30,9 @@ for T in (Chains, Chains2), (n, (m, s)) in spls
     check("$n $T", () -> begin
         c = sample(Xoshiro(1), m, s, 60; chain_type=T, kw...)
         @assert c isa T
-        ch = Chains(c); show(devnull, MIME("text/plain"), ch)
+        ch = tochains(c); show(devnull, MIME("text/plain"), ch)
         miss = [k for k in names(ch, :internals) if any(ismissing, ch[k].data)]
-        "$(size(ch)) $(eltype(ch.value.data)) params=$(names(ch, :parameters)) missing in=$miss"
+        "$(size(ch)) $(eltype(ch.value.data)) params=$(names(ch, :parameters)) missing in=$miss internals=$(names(ch, :internals))"
     end)
 end
 c = sample(Xoshiro(1), M, NUTS(50, 0.8), 60; kw...)
@@ -41,13 +42,21 @@ check("chain[@varname(b)]", () -> size(c[@varname(b)]))
 check("chain[:m]", () -> size(c[:m]))
 for T in (Chains, Chains2)
     d = sample(Xoshiro(1), M, NUTS(50, 0.8), MCMCThreads(), 60, 3; chain_type=T, kw...)
-    check("threads, 3 chains $T", () -> (size(Chains(d)), typeof(rhat(d)).name.name))
-    check("predict $T", () -> size(Chains(predict(mixed(fill(missing, 3)), d))))
+    check("threads, 3 chains $T", () -> (size(tochains(d)), typeof(rhat(d)).name.name))
+    check("predict $T", () -> size(tochains(predict(mixed(fill(missing, 3)), d))))
     check("returned $T", () -> size(returned(M, d)))
     check("logjoint $T", () -> size(logjoint(M, d)))
     check("pointwise_loglikelihoods $T", () -> typeof(pointwise_loglikelihoods(M, d)).name.name)
     check("save_state and loadstate $T", () -> begin
         a = sample(Xoshiro(1), M, NUTS(50, 0.8), 60; chain_type=T, save_state=true, kw...)
-        size(Chains(sample(Xoshiro(2), M, NUTS(50, 0.8), 20; chain_type=T, initial_state=loadstate(a), kw...)))
+        size(tochains(sample(Xoshiro(2), M, NUTS(50, 0.8), 20; chain_type=T, initial_state=loadstate(a), kw...)))
     end)
 end
+c2 = sample(Xoshiro(1), M, NUTS(50, 0.8), 60; chain_type=Chains2, kw...)
+check("Chains2[@varname(m)]", () -> size(c2[@varname(m)]))
+check("Chains2[:m]", () -> size(c2[:m]))
+check("same values, Chains and Chains2", () -> isequal(c.value.data, tochains(c2).value.data) ? "yes" : "no")
+check("resume Chains2 from sampler_states", () -> begin
+    a = sample(Xoshiro(1), M, NUTS(50, 0.8), 60; chain_type=Chains2, save_state=true, kw...)
+    size(sample(Xoshiro(2), M, NUTS(50, 0.8), 20; chain_type=Chains2, initial_state=only(a.sampler_states), kw...))
+end)

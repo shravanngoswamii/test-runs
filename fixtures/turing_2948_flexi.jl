@@ -1,27 +1,28 @@
-# The PR body's FlexiChains and ArviZ examples, plus resuming a VNChain.
-using Turing, Random
-using FlexiChains: FlexiChains, VNChain
+# The PR body's FlexiChains example on the FlexiChains version this job installs.
+using Turing, Random, AbstractPPL
+using FlexiChains: FlexiChains, FlexiChain, VNChain
 
 function report(tag, f)
     try
         println(tag, " => ", f())
     catch e
-        println(tag, " => ERROR ", first(replace(sprint(showerror, e), '\n' => ' '), 400))
+        println(tag, " => ERROR ", first(replace(sprint(showerror, e), '\n' => ' '), 300))
     end
 end
 
 @model demo() = x ~ Normal()
-report("vnchain/1", () -> begin
-    c = sample(Xoshiro(1), demo(), NUTS(), 100; chain_type=VNChain, progress=false)
-    (typeof(c) <: VNChain, size(c), FlexiChains.iter_indices(c))
-end)
-report("vnchain/2", () -> begin
-    c = sample(Xoshiro(1), demo(), NUTS(), MCMCThreads(), 100, 2; chain_type=VNChain, progress=false)
-    (size(c), FlexiChains.sampling_time(c))
-end)
-report("vnchain/resume", () -> begin
-    c = sample(Xoshiro(1), demo(), NUTS(), 10; chain_type=VNChain, save_state=true, progress=false)
-    loadstate(c)
-end)
-report("vnchain/summary", () -> typeof(FlexiChains.summarystats(sample(Xoshiro(1), demo(), NUTS(), 50; chain_type=VNChain, progress=false))))
+for (tag, ct) in (("VNChain", VNChain), ("FlexiChain{AbstractPPL.VarName}", FlexiChain{AbstractPPL.VarName}))
+    report("$tag/1", () -> begin
+        c = sample(Xoshiro(1), demo(), NUTS(), 100; chain_type=ct, progress=false)
+        (typeof(c), size(c), FlexiChains.iter_indices(c))
+    end)
+    report("$tag/2", () -> begin
+        c = sample(Xoshiro(1), demo(), NUTS(), MCMCThreads(), 100, 2; chain_type=ct, progress=false)
+        (size(c), FlexiChains.sampling_time(c))
+    end)
+    report("$tag/state", () -> begin
+        c = sample(Xoshiro(1), demo(), NUTS(), 10; chain_type=ct, save_state=true, progress=false)
+        typeof(FlexiChains.last_sampler_state(c))
+    end)
+end
 println("DONE")

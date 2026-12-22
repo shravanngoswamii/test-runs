@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['1', '1.10']
+        version: ['1']
         ref:
           - {name: base, sha: 8427d6b02fc5ddc9e220c5f2afcfc459c0d9ae11}
           - {name: head, sha: e125a77fb9f86097f11a65558348e0fc4e7667ee}
@@ -28,15 +28,15 @@ jobs:
           git clone -q https://github.com/TuringLang/Turing.jl turing
           git -C turing checkout -q ${{ matrix.ref.sha }}
           julia --project=env -e 'using Pkg; Pkg.develop(path="turing"); Pkg.add(["MCMCChains", "InferenceObjects", "AbstractMCMC", "DynamicPPL", "LinearAlgebra", "Random"]); Pkg.status(["Turing", "DynamicPPL", "MCMCChains", "AbstractMCMC", "InferenceObjects", "AdvancedHMC", "AdvancedMH"]; mode=PKGMODE_MANIFEST)'
-      - name: Probe
-        run: julia --project=env -t 2 fixtures/turing_2948_probe.jl 2>&1 | grep -v -E '^\s*(┌|│|└)' | tee probe.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: probe-${{ matrix.version }}-${{ matrix.ref.name }}
-          path: probe.txt
+      - name: Vector chain types
+        run: julia --project=env fixtures/turing_2948_vector.jl 2>&1 | grep -E ' => |DONE'
   flexi:
-    name: FlexiChains on head
+    name: FlexiChains ${{ matrix.flexi }} on head
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        flexi: ['0.6', '0.7']
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -46,5 +46,5 @@ jobs:
       - run: |
           git clone -q https://github.com/TuringLang/Turing.jl turing
           git -C turing checkout -q e125a77fb9f86097f11a65558348e0fc4e7667ee
-          julia --project=env -e 'using Pkg; Pkg.develop(path="turing"); Pkg.add(["FlexiChains", "Random"]); Pkg.status(["Turing", "DynamicPPL", "FlexiChains", "AbstractMCMC"]; mode=PKGMODE_MANIFEST)'
+          julia --project=env -e 'using Pkg; Pkg.develop(path="turing"); Pkg.add([PackageSpec(name="FlexiChains", version="${{ matrix.flexi }}"), PackageSpec(name="Random"), PackageSpec(name="AbstractPPL")]); Pkg.status(["Turing", "DynamicPPL", "FlexiChains", "AbstractMCMC"]; mode=PKGMODE_MANIFEST)'
           julia --project=env -t 2 fixtures/turing_2948_flexi.jl

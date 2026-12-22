@@ -1,0 +1,130 @@
+name: MCMCChains 555 review
+
+on:
+  push:
+    branches: [sg/review-mcmcchains-555]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE: 06888cc74644294e20211281ca6c91e704a1e61c
+  CANDIDATE: 381e00b06276364405b3bf15a4761ddebe689364
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: probe ${{ matrix.side }} Julia ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: base, version: '1'}
+          - {side: candidate, version: '1'}
+          - {side: candidate, version: min}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/test-runs
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          path: target
+      - if: matrix.side == 'base'
+        run: git -C target checkout -q "$BASE"
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+          project: target
+      - uses: julia-actions/cache@v3
+      - run: julia --project=env -e 'using Pkg; Pkg.develop(path=abspath("target")); Pkg.add(["Statistics", "Random", "DataFrames", "JSON"])'
+      - run: julia --project=env fixtures/mcmcchains-555-probe.jl
+
+  turing:
+    name: turing ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, candidate]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/test-runs
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          path: target
+      - if: matrix.side == 'base'
+        run: git -C target checkout -q "$BASE"
+      - name: Label it 7.x so released Turing resolves
+        run: sed -i 's/^version = .*/version = "7.99.0"/' target/Project.toml
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - run: julia --project=env -e 'using Pkg; Pkg.develop(path=abspath("target")); Pkg.add(["Turing", "Random", "LinearAlgebra"]); Pkg.status()'
+      - run: julia --project=env fixtures/mcmcchains-555-turing.jl
+
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: review
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/test-runs
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          path: target
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - working-directory: target
+        run: |
+          julia --project=test -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.instantiate()'
+          bash ../review/fixtures/mcmcchains-555-mutants.sh
+
+  suite:
+    name: full suite Julia ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [min, '1']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/test-runs
+          ref: ${{ env.CANDIDATE }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: shravanngoswamii/test-runs
+          ref: ${{ env.CANDIDATE }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - run: |
+          julia -e 'using Pkg; Pkg.add(name="JuliaFormatter", version="1"); using JuliaFormatter; format(".")'
+          git diff --exit-code

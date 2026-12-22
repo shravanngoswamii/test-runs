@@ -25,12 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {probe: flat, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "AdvancedMH", "Distributions"'}
-          - {probe: flat, side: promote, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "AdvancedMH", "Distributions"'}
-          - {probe: targets, side: base, add: '"FlexiChains@0.7", "AbstractMCMC@5.20.1"'}
-          - {probe: targets, side: head, add: '"FlexiChains@0.7", "AbstractMCMC@5.20.1"'}
+          - {probe: targets, side: base, add: '"FlexiChains@0.6.46", "AbstractMCMC@5.20.1"'}
+          - {probe: targets, side: head, add: '"FlexiChains@0.6.46", "AbstractMCMC@5.20.1"'}
           - {probe: turing, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "SliceSampling"'}
           - {probe: turing, side: promote, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "SliceSampling"'}
+          - {probe: exttest, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1"'}
+          - {probe: exttest, side: base, add: '"MCMCChains@7", "AbstractMCMC@5.20.1"'}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -45,9 +45,18 @@ jobs:
           ref: 90bde65370a11a508bfcb967dcaebbcb0439fb3f
           fetch-depth: 0
           path: turing
+      - uses: actions/checkout@v7
+        if: matrix.probe == 'turing'
+        with:
+          repository: penelopeysm/FlexiChains.jl
+          ref: v0.6.46
+          path: flexi
       - name: Let Turing resolve with MCMCChains 8
         if: matrix.probe == 'turing'
         run: |
+          grep -n '^MCMCChains = ' flexi/Project.toml
+          sed -i -E 's/^MCMCChains = "([0-9].*)"$/MCMCChains = "\1, 8"/' flexi/Project.toml
+          git -C flexi diff
           sed -i 's/^MCMCChains = "5, 6, 7"$/MCMCChains = "5, 6, 7, 8"/' turing/Project.toml
           git -C turing diff --exit-code && exit 1 || true
       - name: Promote the flat values
@@ -70,13 +79,13 @@ jobs:
         run: |
           julia --project=env -e '
             using Pkg
-            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing") if isdir(p)])
+            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing", "flexi") if isdir(p)])
             Pkg.add([(n = String.(split(s, "@")); length(n) == 1 ? PackageSpec(name=n[1]) : PackageSpec(name=n[1], version=n[2])) for s in String[${{ matrix.add }}]])
             Pkg.add(["Random", "LinearAlgebra", "Test"])
             Pkg.status()'
       - run: julia --project=env fixtures/${{ matrix.probe }}.jl
       - name: The PR's own tests with promoted values
-        if: matrix.probe == 'flat'
+        if: matrix.probe == 'none'
         run: |
           cd target
           julia --project=test -e 'using Pkg; Pkg.instantiate(); using Test; @testset "chains" begin include(joinpath(pwd(), "test", "chains.jl")); include(joinpath(pwd(), "test", "ext", "DynamicPPLMCMCChainsExt.jl")) end'

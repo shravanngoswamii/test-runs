@@ -25,8 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {probe: targets, side: base, add: '"FlexiChains@0.6.46", "AbstractMCMC@5.20.1"'}
-          - {probe: targets, side: head, add: '"FlexiChains@0.6.46", "AbstractMCMC@5.20.1"'}
           - {probe: turing, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "SliceSampling"'}
           - {probe: turing, side: promote, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "SliceSampling"'}
           - {probe: exttest, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1"'}
@@ -51,12 +49,19 @@ jobs:
           repository: penelopeysm/FlexiChains.jl
           ref: v0.6.46
           path: flexi
+      - uses: actions/checkout@v7
+        if: matrix.probe == 'turing'
+        with:
+          repository: TuringLang/AdvancedHMC.jl
+          ref: v0.8.8
+          path: ahmc
       - name: Let Turing resolve with MCMCChains 8
         if: matrix.probe == 'turing'
         run: |
           grep -n '^MCMCChains = ' flexi/Project.toml
           sed -i -E 's/^MCMCChains = "([0-9].*)"$/MCMCChains = "\1, 8"/' flexi/Project.toml
-          git -C flexi diff
+          grep -n '^MCMCChains = ' ahmc/Project.toml
+          sed -i -E 's/^MCMCChains = "([0-9].*)"$/MCMCChains = "\1, 8"/' ahmc/Project.toml
           sed -i 's/^MCMCChains = "5, 6, 7"$/MCMCChains = "5, 6, 7, 8"/' turing/Project.toml
           git -C turing diff --exit-code && exit 1 || true
       - name: Promote the flat values
@@ -79,7 +84,7 @@ jobs:
         run: |
           julia --project=env -e '
             using Pkg
-            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing", "flexi") if isdir(p)])
+            Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing", "flexi", "ahmc") if isdir(p)])
             Pkg.add([(n = String.(split(s, "@")); length(n) == 1 ? PackageSpec(name=n[1]) : PackageSpec(name=n[1], version=n[2])) for s in String[${{ matrix.add }}]])
             Pkg.add(["Random", "LinearAlgebra", "Test"])
             Pkg.status()'

@@ -1,5 +1,5 @@
 # AbstractMCMC's `chain_type=Vector{T}` on base and head.
-using Turing, Random
+using Turing, Random, DynamicPPL
 function report(tag, f)
     try
         println(tag, " => ", f())

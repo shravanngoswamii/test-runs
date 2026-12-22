@@ -29,7 +29,7 @@ jobs:
           git -C turing checkout -q ${{ matrix.ref.sha }}
           julia --project=env -e 'using Pkg; Pkg.develop(path="turing"); Pkg.add(["MCMCChains", "InferenceObjects", "AbstractMCMC", "DynamicPPL", "LinearAlgebra", "Random"]); Pkg.status(["Turing", "DynamicPPL", "MCMCChains", "AbstractMCMC", "InferenceObjects", "AdvancedHMC", "AdvancedMH"]; mode=PKGMODE_MANIFEST)'
       - name: Vector chain types
-        run: julia --project=env fixtures/turing_2948_vector.jl 2>&1 | grep -E ' => |DONE'
+        run: julia --project=env fixtures/turing_2948_vector.jl 2>&1 | grep -v -E '^\s*(┌|│|└)'
   flexi:
     name: FlexiChains ${{ matrix.flexi }} on head
     runs-on: ubuntu-24.04

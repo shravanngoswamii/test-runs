@@ -1,0 +1,36 @@
+name: DynamicPPL flat eltype issue
+on:
+  push:
+    branches: [sg/dynamicppl-flat-eltype-issue]
+permissions:
+  contents: read
+jobs:
+  repro:
+    name: repro ${{ matrix.fix }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [none, promote]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: b57c6a43b45fa839514bd6ac098ff05f7d12e69e
+          path: target
+      - if: matrix.fix == 'promote'
+        run: |
+          python3 - <<'P'
+          p='target/src/chains.jl'; s=open(p).read()
+          old="    values = isempty(leaves) ? Union{}[] : map(last, leaves)\n"
+          assert s.count(old)==1
+          open(p,'w').write(s.replace(old,"    T = mapreduce(typeof ∘ last, promote_type, leaves; init=Union{})\n    values = T[last(leaf) for leaf in leaves]\n"))
+          P
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - run: |
+          julia --project=env -e 'using Pkg; Pkg.develop(path="target"); Pkg.add([PackageSpec(name="MCMCChains", version="8.2"), PackageSpec(name="AbstractMCMC"), PackageSpec(name="Distributions")]); Pkg.status()'
+          julia --project=env fixtures/issue.jl

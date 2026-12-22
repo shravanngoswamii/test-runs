@@ -42,7 +42,7 @@ jobs:
         if: matrix.probe == 'turing'
         with:
           repository: TuringLang/Turing.jl
-          ref: 90bde653
+          ref: 90bde65370a11a508bfcb967dcaebbcb0439fb3f
           fetch-depth: 0
           path: turing
       - name: Let Turing resolve with MCMCChains 8
@@ -71,7 +71,7 @@ jobs:
           julia --project=env -e '
             using Pkg
             Pkg.develop([PackageSpec(path=abspath(p)) for p in ("target", "turing") if isdir(p)])
-            Pkg.add([(n = split(s, "@"); length(n) == 1 ? PackageSpec(name=n[1]) : PackageSpec(name=n[1], version=n[2])) for s in String[${{ matrix.add }}]])
+            Pkg.add([(n = String.(split(s, "@")); length(n) == 1 ? PackageSpec(name=n[1]) : PackageSpec(name=n[1], version=n[2])) for s in String[${{ matrix.add }}]])
             Pkg.add(["Random", "LinearAlgebra", "Test"])
             Pkg.status()'
       - run: julia --project=env fixtures/${{ matrix.probe }}.jl

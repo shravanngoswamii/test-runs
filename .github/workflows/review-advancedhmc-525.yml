@@ -1,0 +1,41 @@
+name: Review AdvancedHMC 525
+on:
+  push:
+    branches: [sg/review-advancedhmc-525]
+permissions:
+  contents: read
+jobs:
+  run:
+    name: ${{ matrix.what }} ${{ matrix.src }} ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.10', '1', 'pre']
+        src: [main, fix]
+        what: [probe, prtest, suite]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with: {version: '${{ matrix.version }}'}
+      - uses: julia-actions/cache@v3
+      - name: Build main, with the PR's test and, for fix, its source change
+        run: |
+          git clone -q https://github.com/TuringLang/AdvancedHMC.jl ahmc && cd ahmc
+          git fetch -q origin pull/525/head && git checkout -q 1e96edc5
+          base=$(git merge-base HEAD 2c2874bc910550417f3ea83bdfd0aa858c4237b1); echo "base $base"
+          if [ ${{ matrix.src }} = fix ]; then git diff $base 2c2874bc910550417f3ea83bdfd0aa858c4237b1 -- src | git apply; fi
+          if [ ${{ matrix.what }} != probe ]; then git diff $base 2c2874bc910550417f3ea83bdfd0aa858c4237b1 -- test | git apply; fi
+          git diff --stat
+      - if: matrix.what == 'probe'
+        run: |
+          julia --project=env -e 'using Pkg; Pkg.develop(path="ahmc")'
+          julia --project=env fixtures/stepsize.jl
+      - if: matrix.what == 'prtest'
+        run: |
+          cd ahmc && sed -i '/^    include("\(quality\|metric\|hamiltonian\|integrator\|adaptation\|sampler\|sampler-vec\|demo\|models\|abstractmcmc\|constructors\)\.jl")/d; s/retest(;/retest(r"find_good_stepsize";/' test/runtests.jl
+          sed -i 's/^    @test 0.25 <= α <= 0.75/    @show ϵ α\n&/' test/trajectory.jl
+          julia --project -e 'using Pkg; Pkg.test()'
+      - if: matrix.what == 'suite'
+        run: cd ahmc && julia --project -e 'using Pkg; Pkg.test()'

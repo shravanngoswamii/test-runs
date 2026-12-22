@@ -30,13 +30,14 @@ s2 = Chains(rand(100, 3, 1), ["x", "lp", "z"], (parameters = ["x", "z"], stats =
 t(() -> chainscat(s1, s2).name_map, "lp in another section")
 t(() -> chainscat(s1, Chains(s2.value.data[:, 1:2, :], ["x", "lp"], (parameters = ["x"], stats = ["lp"]))).name_map, "lp in another section, no new name")
 t(() -> sprint(show, MIME"text/plain"(), chainscat(s1, s2)) |> length, "show with empty section")
-before = deepcopy(s1.name_map); chainscat(s1, s2)
+before = deepcopy(s1.name_map); try; chainscat(s1, s2); catch; end
 t(() -> s1.name_map == before, "input name_map untouched")
 
-for (label, c) in ("joined" => chainscat(a, b), "vcat joined" => vcat(a, setrange(b, 101:200)))
+HEAD = pkgversion(MCMCChains) >= v"8.3"
+for (label, c) in (!HEAD ? () : ("joined" => chainscat(a, b), "vcat joined" => vcat(a, setrange(b, 101:200))))
     println("--- ", label)
     t(() -> length(sprint(show, MIME"text/plain"(), c)), "show")
-    for f in (summarystats, quantile, mean, var, std, ess, rhat, ess_rhat, mcse, hpd, cor, cov, autocor, gelmandiag, gewekediag, heideldiag, rafterydiag, changerate, describe)
+    for f in (summarystats, quantile, mean, var, std, ess, rhat, ess_rhat, mcse, hpd, cor, cov, autocor, gelmandiag, gewekediag, heideldiag, rafterydiag, MCMCChains.changerate, describe)
         t(() -> (r = f === describe ? sprint(describe, c) |> length : f(c); r isa ChainDataFrame ? r.nt : r isa Number ? r : typeof(r).name.name), string(f))
     end
     for f in (summarystats, quantile, mean, hpd)
@@ -52,6 +53,7 @@ t(() -> quantile(h; append_chains = false)[1].nt, "quantile append_chains=false"
 t(() -> gewekediag(h) |> length, "gewekediag")
 t(() -> hpd(h).nt, "hpd")
 t(() -> summarystats(h).nt, "summarystats")
+HEAD || exit()
 big = Chains(rand(100, 3000, 1)); big2 = Chains(rand(100, 3001, 1))
 chainscat(big, big2)
 println("join 3000 names: ", @elapsed(redirect_stderr(() -> chainscat(big, big2), devnull)), " s")

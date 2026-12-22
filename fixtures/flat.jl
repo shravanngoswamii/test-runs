@@ -93,3 +93,13 @@ t(() -> secs(() -> AbstractMCMC.from_samples(Chains, smc.samples)), "from_sample
 t(() -> secs(() -> convert(Chains, smc)), "convert seconds")
 t(() -> secs(() -> Chains(smc)), "Chains seconds")
 t(() -> secs(() -> summarystats(smc)), "summarystats(Chains2) seconds")
+
+println("\n# statistics that are not real")
+o = tagged([ParamsWithStats(VarNamedTuple(; x=randn()), (; lp=-1.0, status=:ok, msg="fine", mix=[1.0, "a"], n=missing)) for _ in 1:20, _ in 1:2])
+t(() -> AbstractMCMC.to_samples(FLAT, o)[1, 1].stats, "flat stats")
+t(() -> (names(Chains(o)), eltype(Chains(o).value)), "Chains")
+t(() -> (names(convert(Chains, o)), eltype(convert(Chains, o).value)), "convert")
+t(() -> summarystats(o).nt.parameters, "summarystats(Chains2)")
+t(() -> summarystats(convert(Chains, o)).nt.parameters, "summarystats(convert)")
+t(() -> AbstractMCMC.to_samples(FLAT, tagged([ParamsWithStats(VarNamedTuple(; x=randn(), s="a"), (;)) for _ in 1:2, _ in 1:1])), "a String parameter")
+t(() -> typeof(convert(SamplingOutput{Any}, o)), "widening convert")

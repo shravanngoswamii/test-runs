@@ -10,7 +10,7 @@ permissions:
 
 env:
   BASE: 13dd27f247476ec5f3f276ed69e6ce3e13b6a12c
-  HEAD: c2037bc0fe0c59935c9123cf5f53205ceef675bc
+  HEAD: e609e0729b7c094aa4eb5cda7712463a1d6752de
 
 defaults:
   run:
@@ -25,6 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {probe: flat, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "AdvancedMH", "Distributions"'}
+          - {probe: flat, side: promote, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "AdvancedMH", "Distributions"'}
           - {probe: turing, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "SliceSampling"'}
           - {probe: turing, side: promote, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1", "SliceSampling"'}
           - {probe: exttest, side: head, add: '"MCMCChains@8.2", "AbstractMCMC@5.20.1"'}
@@ -96,7 +98,7 @@ jobs:
             Pkg.status()'
       - run: julia --project=env fixtures/${{ matrix.probe }}.jl
       - name: The PR's own tests with promoted values
-        if: matrix.probe == 'none'
+        if: matrix.probe == 'flat' && matrix.side == 'promote'
         run: |
           cd target
           julia --project=test -e 'using Pkg; Pkg.instantiate(); using Test; @testset "chains" begin include(joinpath(pwd(), "test", "chains.jl")); include(joinpath(pwd(), "test", "ext", "DynamicPPLMCMCChainsExt.jl")) end'

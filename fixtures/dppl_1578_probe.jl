@@ -1,7 +1,8 @@
 # DynamicPPL #1578: the three conversion fixes and their neighbours, run on base and head.
 using Turing, DynamicPPL, MCMCChains, InferenceObjects, Random, SliceSampling, LinearAlgebra
 using DimensionalData: dims, name, lookup
-using AbstractMCMC: AbstractMCMC, SamplingOutput, ParamsWithStats
+using AbstractMCMC: AbstractMCMC, SamplingOutput
+const ParamsWithStats = DynamicPPL.ParamsWithStats
 
 function report(tag, f)
     try

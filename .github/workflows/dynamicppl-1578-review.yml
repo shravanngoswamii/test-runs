@@ -28,6 +28,6 @@ jobs:
           git -C turing checkout -q e125a77fb9f86097f11a65558348e0fc4e7667ee
           julia --project=env -e 'using Pkg; Pkg.develop([PackageSpec(path="dppl"), PackageSpec(path="turing")]); Pkg.add(["MCMCChains", "InferenceObjects", "AbstractMCMC", "SliceSampling", "DimensionalData", "LinearAlgebra", "Random"]); Pkg.status(["Turing", "DynamicPPL", "MCMCChains", "AbstractMCMC", "InferenceObjects", "SliceSampling"]; mode=PKGMODE_MANIFEST)'
       - name: Probe
-        run: julia --project=env fixtures/dppl_1578_probe2.jl 2>&1 | grep -v -E '^\s*(┌|│|└)' | tee probe.txt
+        run: julia --project=env fixtures/dppl_1578_probe3.jl 2>&1 | grep -v -E '^\s*(┌|│|└)' | tee probe.txt
       - uses: actions/upload-artifact@v7
         with: {name: 'probe-${{ matrix.ref.name }}', path: probe.txt}

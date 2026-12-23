@@ -1,0 +1,26 @@
+diff --git a/ext/DynamicPPLMCMCChainsExt.jl b/ext/DynamicPPLMCMCChainsExt.jl
+index a9a20e70..3aa0025b 100644
+--- a/ext/DynamicPPLMCMCChainsExt.jl
++++ b/ext/DynamicPPLMCMCChainsExt.jl
+@@ -231,7 +231,7 @@ function Base.convert(
+     output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
+ )
+     c = AbstractMCMC.from_samples(MCMCChains.Chains, output.samples)
+-    c = MCMCChains.setrange(c, Int.(output.iterations))
++    c = MCMCChains.setrange(c, convert(AbstractVector{Int}, output.iterations))
+     info = c.info
+     for (key, f) in ((:start_time, :start), (:stop_time, :stop), (:samplerstate, nothing))
+         values = if f === nothing
+diff --git a/test/ext/DynamicPPLMCMCChainsExt.jl b/test/ext/DynamicPPLMCMCChainsExt.jl
+index dd395c87..00c70d8f 100644
+--- a/test/ext/DynamicPPLMCMCChainsExt.jl
++++ b/test/ext/DynamicPPLMCMCChainsExt.jl
+@@ -34,6 +34,8 @@ end
+         shadowed = AbstractMCMC.from_samples(MCMCChains.Chains, fill(shadow, 1, 1))
+         @test names(shadowed) == [Symbol("v[1]"), Symbol("v[2]"), :v]
+         @test range(chain) == output.iterations
++        ranged = AbstractMCMC.SamplingOutput(fill(samples[1], 3, 1); iterations=11:2:15)
++        @test range(convert(MCMCChains.Chains, ranged)) === 11:2:15
+         @test chain.info.samplerstate === :saved
+     end
+ 

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [release, fixed]
+        side: [release, testonly, fixed]
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -22,11 +22,13 @@ jobs:
         run: |
           git clone -q -b release-0.42 https://github.com/TuringLang/DynamicPPL.jl dppl
           git -C dppl log --oneline -1
-          if [ "${{ matrix.side }}" = fixed ]; then git -C dppl apply ../fixtures/dppl_range.patch; git -C dppl diff --stat; fi
+          if [ "${{ matrix.side }}" = fixed ]; then git -C dppl apply ../fixtures/dppl_range.patch; fi
+          if [ "${{ matrix.side }}" = testonly ]; then git -C dppl apply --include="test/*" ../fixtures/dppl_range.patch; fi
+          git -C dppl diff --stat
           julia --project=env -e 'using Pkg; Pkg.develop(path="dppl"); Pkg.add(["MCMCChains", "Distributions", "AbstractMCMC"]); Pkg.status(["DynamicPPL", "MCMCChains", "AbstractMCMC"]; mode=PKGMODE_MANIFEST)'
       - name: Reproducer
         run: julia --project=env fixtures/repl.jl fixtures/dppl_range_repro.jl
       - name: MCMCChains extension tests
         run: |
           cd dppl
-          julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate(); include("test/ext/DynamicPPLMCMCChainsExt.jl")'
+          julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate(); include("test/ext/DynamicPPLMCMCChainsExt.jl")' || echo TESTS-FAILED

@@ -1,0 +1,33 @@
+name: DynamicPPL 1578 review
+on:
+  push:
+    branches: [sg/review-dppl-1578]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.ref.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - {name: base, sha: 15dc82632813fbe0e012b8773b0ec28f5424d791}
+          - {name: head, sha: 39de0253b751a5608115a0f2201f9dd30fa84e5b}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with: {version: '1'}
+      - uses: julia-actions/cache@v3
+      - name: Set up
+        run: |
+          git clone -q https://github.com/TuringLang/DynamicPPL.jl dppl
+          git -C dppl checkout -q ${{ matrix.ref.sha }}
+          git clone -q https://github.com/TuringLang/Turing.jl turing
+          git -C turing checkout -q e125a77fb9f86097f11a65558348e0fc4e7667ee
+          julia --project=env -e 'using Pkg; Pkg.develop([PackageSpec(path="dppl"), PackageSpec(path="turing")]); Pkg.add(["MCMCChains", "InferenceObjects", "AbstractMCMC", "SliceSampling", "DimensionalData", "LinearAlgebra", "Random"]); Pkg.status(["Turing", "DynamicPPL", "MCMCChains", "AbstractMCMC", "InferenceObjects", "SliceSampling"]; mode=PKGMODE_MANIFEST)'
+      - name: Probe
+        run: julia --project=env fixtures/dppl_1578_probe.jl 2>&1 | grep -v -E '^\s*(┌|│|└)' | tee probe.txt
+      - uses: actions/upload-artifact@v7
+        with: {name: 'probe-${{ matrix.ref.name }}', path: probe.txt}

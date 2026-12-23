@@ -12,15 +12,14 @@ index a9a20e70..3aa0025b 100644
      for (key, f) in ((:start_time, :start), (:stop_time, :stop), (:samplerstate, nothing))
          values = if f === nothing
 diff --git a/test/ext/DynamicPPLMCMCChainsExt.jl b/test/ext/DynamicPPLMCMCChainsExt.jl
-index dd395c87..00c70d8f 100644
+index dd395c87..25075ae2 100644
 --- a/test/ext/DynamicPPLMCMCChainsExt.jl
 +++ b/test/ext/DynamicPPLMCMCChainsExt.jl
-@@ -34,6 +34,8 @@ end
+@@ -34,6 +34,7 @@ end
          shadowed = AbstractMCMC.from_samples(MCMCChains.Chains, fill(shadow, 1, 1))
          @test names(shadowed) == [Symbol("v[1]"), Symbol("v[2]"), :v]
          @test range(chain) == output.iterations
-+        ranged = AbstractMCMC.SamplingOutput(fill(samples[1], 3, 1); iterations=11:2:15)
-+        @test range(convert(MCMCChains.Chains, ranged)) === 11:2:15
++        @test range(convert(Chains, AbstractMCMC.SamplingOutput(samples))) === 1:1
          @test chain.info.samplerstate === :saved
      end
  

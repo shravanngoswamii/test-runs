@@ -16,7 +16,7 @@ for file in sort(readdir(DIR))
     page = first(splitext(file))
     text = read(joinpath(DIR, file), String)
     blocks = [m.captures[1] for m in eachmatch(r"```@example \w+\n(.*?)```"s, text)]
-    mod = Module(Symbol(page))
+    mod = Module(Symbol("page_", page))
     Core.eval(mod, :(using JuliaBUGS))
     for block in blocks
         try

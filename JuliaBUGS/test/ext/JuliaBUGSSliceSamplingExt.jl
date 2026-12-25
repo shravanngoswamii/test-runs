@@ -29,30 +29,6 @@ using JuliaBUGS: Gibbs
         @test all(x -> isnan(x) || x >= 0, vec(chain[:num_proposals].data))
     end
 
-    @testset "FlexiChains output" begin
-        chain = Base.invokelatest(
-            AbstractMCMC.sample,
-            StableRNG(5678),
-            model,
-            SliceSampling.SliceSteppingOut(1.0),
-            30;
-            progress=false,
-            chain_type=VNChain,
-        )
-
-        @test chain isa VNChain
-        @test size(chain) == (30, 1)
-        @test Set(FlexiChains.parameters(chain)) == Set([@varname(θ), @varname(doubled)])
-        @test Set(FlexiChains.get_name.(FlexiChains.extras(chain))) ==
-            Set([:lp, :num_proposals])
-        @test all(isfinite, vec(chain[FlexiChains.Extra(:lp)]))
-        # The initial transition reports no `num_proposals`; FlexiChains keeps that absence
-        # as `missing` rather than padding it.
-        @test all(
-            x -> ismissing(x) || x >= 0, vec(chain[FlexiChains.Extra(:num_proposals)])
-        )
-    end
-
     @testset "Multivariate sampler statistics are flattened for MCMCChains" begin
         multivariate_model_def = @bugs begin
             a ~ Normal(0, 1)

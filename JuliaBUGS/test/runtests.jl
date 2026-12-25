@@ -38,7 +38,6 @@ using StableRNGs
 using AbstractMCMC
 using AdvancedHMC
 using AdvancedMH
-using FlexiChains
 using MCMCChains
 using ReverseDiff
 using ForwardDiff

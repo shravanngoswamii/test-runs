@@ -1,0 +1,108 @@
+name: Turing tests
+run-name: Turing tests on ${{ inputs.ref }} with DynamicPPL ${{ inputs.dynamicppl }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch of this repository holding the Turing.jl checkout
+        required: true
+      dynamicppl:
+        description: Branch, tag or commit of TuringLang/DynamicPPL.jl
+        default: main
+      groups:
+        description: Test arguments, as a JSON list
+        default: '["mcmc/gibbs.jl", "mcmc/Inference.jl", "ad.jl", "mcmc/particle_mcmc.jl mcmc/gibbs_conditional.jl mcmc/ess.jl mcmc/emcee.jl mcmc/abstractmcmc.jl", "optimisation/Optimisation.jl variational/vi.jl", "--skip mcmc/gibbs mcmc/Inference.jl ad.jl mcmc/particle_mcmc.jl mcmc/ess.jl mcmc/emcee.jl mcmc/abstractmcmc.jl optimisation/Optimisation.jl variational/vi.jl"]'
+      runners:
+        description: Julia versions and thread counts, as a JSON list
+        default: '[{"version": "1", "threads": 1}, {"version": "1", "threads": 2}, {"version": "min", "threads": 1}]'
+      extras:
+        description: Also run the docs, float type and Enzyme checks
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.group }} (${{ matrix.runner.version }}, ${{ matrix.runner.threads }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.groups) }}
+        runner: ${{ fromJSON(inputs.runners) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          path: turing
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ inputs.dynamicppl }}
+          path: dynamicppl
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.runner.version }}
+          project: turing
+      - uses: julia-actions/cache@v3
+      - name: Use the DynamicPPL checkout
+        run: julia --project=turing --color=yes -e 'using Pkg; Pkg.develop(path="dynamicppl"); Pkg.status()'
+      - name: Run the tests
+        env:
+          GROUP: ${{ matrix.group }}
+          JULIA_NUM_THREADS: ${{ matrix.runner.threads }}
+        run: julia --project=turing --color=yes -e 'using Pkg; Pkg.test(; test_args=split(ENV["GROUP"]))'
+
+  extras:
+    if: ${{ inputs.extras }}
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: docs
+            project: docs
+            version: '1'
+          - check: floattypes
+            project: test/floattypes
+            version: '1'
+          - check: enzyme
+            project: test/integration/enzyme
+            version: '1.11'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          path: turing
+      - uses: actions/checkout@v7
+        with:
+          repository: TuringLang/DynamicPPL.jl
+          ref: ${{ inputs.dynamicppl }}
+          path: dynamicppl
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Use the DynamicPPL checkout
+        working-directory: turing/${{ matrix.project }}
+        run: julia --project=. --color=yes -e 'using Pkg; Pkg.develop([PackageSpec(path=joinpath(ENV["GITHUB_WORKSPACE"], "dynamicppl")), PackageSpec(path=joinpath(ENV["GITHUB_WORKSPACE"], "turing"))]); Pkg.instantiate(); Pkg.status()'
+      - name: Run the check
+        working-directory: turing/${{ matrix.project }}
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          case "$CHECK" in
+            docs) julia --project=. --color=yes make.jl ;;
+            floattypes)
+              for t in f64 f32 f16 min; do
+                julia --project=. --color=yes main.jl setup "$t"
+                julia --project=. --color=yes main.jl run "$t"
+              done ;;
+            enzyme) julia --project=. --color=yes main.jl ;;
+          esac

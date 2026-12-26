@@ -31,6 +31,10 @@ end
 
 _transform(d::BUGSMarginalDistribution) = BUGSConstrain(d)
 
+# DynamicPPL copies an argument that may hold `missing` on every evaluation, and a model draws
+# nothing into this one. A copy would also stop matching the transform made from the original.
+DynamicPPL.holdsmissing(::BUGSMarginalDistribution, depth=0) = false
+
 # Whatever transform an initial value arrives with, store it in unconstrained space
 # under the model's own constrain map, so the tilde path never applies a second one.
 function _fixed_value(d::BUGSMarginalDistribution, transformed_value)

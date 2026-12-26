@@ -1,5 +1,6 @@
 # Enzyme on models conditioned at a slice, which reach `VarNamedTuples._overlaps`.
-using DynamicPPL, ADTypes, Distributions, Enzyme, ForwardDiff, LinearAlgebra, StableRNGs
+using DynamicPPL, ADTypes, DifferentiationInterface, Distributions, Enzyme, ForwardDiff
+using LinearAlgebra, StableRNGs
 using DynamicPPL.TestUtils.AD: run_ad
 
 @model function slice()

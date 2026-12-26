@@ -594,7 +594,12 @@ function _overlaps(pa::PartialArray, optic::AbstractPPL.Index)
     _check_index_form(pa, optic.ix, nothing; colon=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
     ix = isempty(coptic.kw) ? _within_extent(pa.mask, coptic.ix) : coptic.ix
-    ix === nothing && return false
+    return _any_overlaps(pa, ix, coptic)
+end
+# A function barrier: `ix` has several possible types, and Enzyme cannot compile views whose
+# type depends on it.
+_any_overlaps(::PartialArray, ::Nothing, ::AbstractPPL.Index) = false
+function _any_overlaps(pa::PartialArray, ix::Tuple, coptic::AbstractPPL.Index)
     # Views resolve selectors and component ranges, which `LinearIndices` does not.
     mask = view(pa.mask, ix...; coptic.kw...)
     data = view(pa.data, ix...; coptic.kw...)

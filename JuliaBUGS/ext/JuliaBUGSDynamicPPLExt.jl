@@ -91,7 +91,6 @@ function DynamicPPL.tilde_assume!!(
 )
     transformed_value = DynamicPPL.init(context.rng, vn, d, context.strategy)
     transformed_value = _fixed_value(d, transformed_value)
-    vi = DynamicPPL.setindex_with_dist!!(vi, transformed_value, d, vn, template)
     return _assume!!(d, vn, template, vi, transformed_value)
 end
 

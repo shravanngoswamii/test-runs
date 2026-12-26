@@ -26,7 +26,10 @@ end
 
 _opaque_signature(::Core.OpaqueClosure{Args,R}) where {Args,R} = Args
 
-function (f::_OpaqueClosureFunction)(a::A, b::B) where {A,B}
+(f::_OpaqueClosureFunction)(a, b) = _call_opaque(f, a, b)
+
+# A named function, so that the Mooncake extension can replace it with a call to `f.source`.
+function _call_opaque(f::_OpaqueClosureFunction, a::A, b::B) where {A,B}
     # Ordinary inference can recover the result type on hot calls. A source just
     # created by eval may still be newer than the caller's world, hence the fallback.
     R = Core.Compiler.return_type(f.source, Tuple{A,B})

@@ -13,6 +13,9 @@ ADTYPES = (
 )
 MODELS = DynamicPPL.TestUtils.DEMO_MODELS
 
+# One outer testset, so a failure in the first part doesn't stop the second.
+@testset "Enzyme" begin
+
 @testset verbose = true "AD / Gibbs conditioning" begin
     @testset "adtype=$adtype_name" for (adtype_name, adtype) in ADTYPES
         @testset "model=$(model.f)" for model in MODELS
@@ -46,4 +49,5 @@ end
             @test sample(StableRNG(468), model, spl, 2; progress=false) isa Any
         end
     end
+end
 end

@@ -14,10 +14,10 @@ must be invalidated when the graph structure changes (e.g., during conditioning)
 - `minimal_cache_keys::Dict{Int,Vector{Int}}`: Maps node index to minimal frontier indices for memoization.
 - `marginalization_order::Vector{Int}`: Optimized evaluation order that reduces frontier size.
 - `node_types::Vector{Symbol}`: Node type for each node
-  (`:deterministic`, `:discrete_finite`, `:discrete_infinite`, or `:continuous`).
+  (`:deterministic`, `:discrete_finite`, `:discrete_infinite`, `:discrete_multivariate`, or `:continuous`).
 - `param_lengths::Dict{VarName,Int}`: Transformed lengths for continuous parameters.
 - `param_offsets::Dict{VarName,Int}`: Start index in flattened parameter vector for each continuous param.
-- `n_discrete_finite::Int`: Number of discrete finite variables (for memo sizing).
+- `n_discrete_finite::Int`: Number of discrete finite variables.
 - `continuous_model_parameters::Vector{VarName}`: Continuous model parameters that remain in the flat parameter vector after marginalization.
 """
 struct MarginalizationCache{V<:VarName}
@@ -191,9 +191,9 @@ function GraphEvaluationData(
             generated_quantity_vars = filter(
                 vn ->
                     !g[vn].is_stochastic &&
-                    !_can_reach_stochastic(
-                        g, vn, can_reach_stochastic, fixed_parameter_vars
-                    ),
+                        !_can_reach_stochastic(
+                            g, vn, can_reach_stochastic, fixed_parameter_vars
+                        ),
                 generated_quantity_vars,
             )
         end
@@ -409,6 +409,19 @@ function Base.show(io::IO, model::BUGSModel)
     return nothing
 end
 
+function initial_value(dist, value)
+    # BUGS treats a partially missing initial array as unset.
+    value isa AbstractArray && any(ismissing, value) && return rand(dist)
+    ismissing(value) && return rand(dist)
+    value = value isa AbstractArray ? map(identity, value) : value
+    # Generated evaluation writes real values into continuous arrays.
+    return if Distributions.value_support(typeof(dist)) === Distributions.Continuous
+        float.(value)
+    else
+        value
+    end
+end
+
 function BUGSModel(
     g::BUGSGraph,
     evaluation_env::NamedTuple,
@@ -431,11 +444,11 @@ function BUGSModel(
 
         if !is_stochastic
             # Deterministic node
-            value = Base.invokelatest(node_function, evaluation_env, loop_vars)
+            value = node_function(evaluation_env, loop_vars)
             evaluation_env = BangBang.setindex!!(evaluation_env, value, vn)
         else
             # Stochastic node - evaluate distribution
-            dist = Base.invokelatest(node_function, evaluation_env, loop_vars)
+            dist = node_function(evaluation_env, loop_vars)
 
             if !is_observed
                 # Unobserved stochastic node (parameter)
@@ -451,13 +464,12 @@ function BUGSModel(
                     transformed_param_length += transformed_var_lengths[vn]
                 end
 
-                if haskey(initial_params, AbstractPPL.getsym(vn))
-                    initialization = AbstractPPL.getvalue(initial_params, vn)
-                    evaluation_env = BangBang.setindex!!(evaluation_env, initialization, vn)
+                initialization = if haskey(initial_params, AbstractPPL.getsym(vn))
+                    initial_value(dist, AbstractPPL.getvalue(initial_params, vn))
                 else
-                    init_value = rand(dist)
-                    evaluation_env = BangBang.setindex!!(evaluation_env, init_value, vn)
+                    rand(dist)
                 end
+                evaluation_env = BangBang.setindex!!(evaluation_env, initialization, vn)
             end
         end
     end
@@ -572,8 +584,8 @@ function Base.rand(rng::Random.AbstractRNG, model::BUGSModel, n::Integer)
 end
 Base.rand(model::BUGSModel, n::Integer) = rand(Random.default_rng(), model, n)
 
-const AllowedArray{T} = AbstractArray{T} where {T<:Union{Int,Float64,Missing}}
-const AllowedValue = Union{Int,Float64,Missing,AllowedArray}
+const AllowedArray{T} = AbstractArray{T} where {T<:Union{Bool,Int,Float64,Missing}}
+const AllowedValue = Union{Bool,Int,Float64,Missing,AllowedArray}
 
 """
     initialize!(model::BUGSModel, initial_params::NamedTuple{<:Any, <:Tuple{Vararg{AllowedValue}}})
@@ -590,29 +602,22 @@ function initialize!(
         loop_vars = model.graph_evaluation_data.loop_vars_vals[i]
         variable_type = model.graph_evaluation_data.variable_types[i]
         if !is_stochastic
-            value = Base.invokelatest(node_function, model.evaluation_env, loop_vars)
+            value = node_function(model.evaluation_env, loop_vars)
             BangBang.@set!! model.evaluation_env = setindex!!(
                 model.evaluation_env, value, vn
             )
         elseif variable_type == FixedParameter
             continue
         elseif !is_observed
-            initialization = try
+            given = try
                 AbstractPPL.getvalue(initial_params, vn)
             catch _
                 missing
             end
-            if !ismissing(initialization)
-                BangBang.@set!! model.evaluation_env = setindex!!(
-                    model.evaluation_env, initialization, vn
-                )
-            else
-                BangBang.@set!! model.evaluation_env = setindex!!(
-                    model.evaluation_env,
-                    rand(Base.invokelatest(node_function, model.evaluation_env, loop_vars)),
-                    vn,
-                )
-            end
+            dist = node_function(model.evaluation_env, loop_vars)
+            BangBang.@set!! model.evaluation_env = setindex!!(
+                model.evaluation_env, initial_value(dist, given), vn
+            )
         end
     end
     return model
@@ -694,7 +699,7 @@ function getparams(model::BUGSModel, evaluation_env=model.evaluation_env)
             end
         else
             (; node_function, loop_vars) = model.g[v]
-            dist = Base.invokelatest(node_function, evaluation_env, loop_vars)
+            dist = node_function(evaluation_env, loop_vars)
             transformed_value = Bijectors.transform(
                 Bijectors.bijector(dist), AbstractPPL.getvalue(evaluation_env, v)
             )
@@ -725,7 +730,7 @@ function getparams(
             d[v] = value
         else
             (; node_function, loop_vars) = model.g[v]
-            dist = Base.invokelatest(node_function, evaluation_env, loop_vars)
+            dist = node_function(evaluation_env, loop_vars)
             d[v] = Bijectors.transform(Bijectors.bijector(dist), value)
         end
     end
@@ -790,59 +795,13 @@ function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
         end
         # Lazily generate log density function if not already present
         if isnothing(model.log_density_computation_function)
-            lowered_model_def, reconstructed_model_def = JuliaBUGS._generate_lowered_model_def(
-                model.model_def,
-                model.g,
-                model.evaluation_env;
-                generated_quantities=Set(model.graph_evaluation_data.generated_quantities),
-                fixed_parameters=Set(model.graph_evaluation_data.fixed_parameters),
-            )
-            if isnothing(lowered_model_def)
+            model = regenerate_log_density_function(model)
+            if isnothing(model.log_density_computation_function)
                 @warn(
                     "Could not generate optimized log density function for this model. " *
                         "The evaluation mode is set to `UseGraph`."
                 )
                 mode = UseGraph()
-            else
-                log_density_computation_expr = JuliaBUGS._gen_log_density_computation_function_expr(
-                    lowered_model_def,
-                    model.evaluation_env,
-                    gensym(:__compute_log_density__),
-                )
-                log_density_computation_function = Core.eval(
-                    JuliaBUGS, log_density_computation_expr
-                )
-
-                # Update sorted_nodes based on reconstructed model to ensure parameter ordering
-                # consistency between UseGraph and UseGeneratedLogDensityFunction modes
-                pass = JuliaBUGS.CollectSortedNodes(model.evaluation_env)
-                JuliaBUGS.analyze_block(pass, reconstructed_model_def)
-
-                gd = model.graph_evaluation_data
-                sorted_nodes = filter(pass.sorted_nodes) do node
-                    node in gd.sorted_nodes
-                end
-
-                # Create fresh GraphEvaluationData for the new order. Preserve the same
-                # generated-quantity classification used to generate the function above so
-                # the stored data and the generated code agree (the 3-argument constructor
-                # would otherwise re-derive GQ from the graph and disagree on, e.g.,
-                # conditioned models).
-                new_gd = GraphEvaluationData(
-                    model.g,
-                    sorted_nodes;
-                    generated_quantities=Set(
-                        model.graph_evaluation_data.generated_quantities
-                    ),
-                    fixed_parameters=Set(model.graph_evaluation_data.fixed_parameters),
-                )
-
-                model = BangBang.setproperty!!(model, :graph_evaluation_data, new_gd)
-                model = BangBang.setproperty!!(
-                    model,
-                    :log_density_computation_function,
-                    log_density_computation_function,
-                )
             end
         end
     elseif mode isa UseAutoMarginalization
@@ -884,6 +843,11 @@ function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
                         if node_type == :discrete_infinite
                             error(
                                 "Model contains discrete infinite variable $(vn) which cannot be marginalized. " *
+                                "Use UseGraph evaluation mode instead.",
+                            )
+                        elseif node_type == :discrete_multivariate
+                            error(
+                                "Model contains multivariate discrete variable $(vn) which cannot be marginalized. " *
                                 "Use UseGraph evaluation mode instead.",
                             )
                         end

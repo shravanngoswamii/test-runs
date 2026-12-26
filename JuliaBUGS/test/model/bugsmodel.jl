@@ -43,6 +43,47 @@ end
     @test copied.compile_options === model.compile_options
 end
 
+@model function world_age_model((; x))
+    x ~ Normal(0, 1)
+end
+
+const world_age_bugs_model = @bugs begin
+    x ~ dnorm(0, 1)
+end
+
+const world_age_string_model = @bugs("model { x ~ dnorm(0, 1) }")
+
+function evaluate_function_scoped_models()
+    raw_model_def = MacroTools.rmlines(:(
+        begin
+            x ~ Normal(0, 1)
+        end
+    ))
+    models = (
+        world_age_model((;)),
+        world_age_bugs_model((;), (; x=0.0)),
+        world_age_string_model((;), (; x=0.0)),
+        compile(
+            raw_model_def, (;), (; x=0.0); skip_validation=true, eval_module=@__MODULE__
+        ),
+    )
+    return map(models) do model
+        parameters = [0.0]
+        graph_logdensity = LogDensityProblems.logdensity(model, parameters)
+        generated_model = set_evaluation_mode(model, UseGeneratedLogDensityFunction())
+        generated_logdensity = LogDensityProblems.logdensity(generated_model, parameters)
+        return graph_logdensity, generated_logdensity
+    end
+end
+
+@testset "Function-scoped models are world-age safe" begin
+    expected = logpdf(Normal(), 0.0)
+    for (graph_logdensity, generated_logdensity) in evaluate_function_scoped_models()
+        @test graph_logdensity ≈ expected
+        @test generated_logdensity ≈ expected
+    end
+end
+
 @testset "Model Interface Functions" begin
     @testset "parameters and variables" begin
         model_def = @bugs begin
@@ -334,6 +375,73 @@ end
             params = [0.5, 1.5, 2.5]
             model_vec = initialize!(model, params)
             @test Set(model_vec.evaluation_env.theta) == Set([0.5, 1.5, 2.5])
+        end
+
+        @testset "integer initial values of a continuous node" begin
+            model_def = @bugs begin
+                beta[1] = 0
+                for k in 2:3
+                    beta[k] ~ dnorm(0, 1)
+                end
+                y ~ dnorm(beta[2] + beta[3], 1)
+            end
+            inits = (; beta=[missing, 0, 0])
+            for model in (
+                compile(model_def, (; y=1.0), inits),
+                initialize!(compile(model_def, (; y=1.0)), inits),
+            )
+                @test model.evaluation_env.beta == [0.0, 0.0, 0.0]
+                @test eltype(model.evaluation_env.beta) == Float64
+                generated = JuliaBUGS.set_evaluation_mode(
+                    model, JuliaBUGS.UseGeneratedLogDensityFunction()
+                )
+                x = Base.invokelatest(getparams, generated) .+ 0.25
+                @test isfinite(
+                    Base.invokelatest(LogDensityProblems.logdensity, generated, x)
+                )
+            end
+        end
+
+        @testset "values drawn from dbern" begin
+            model_def = @bugs begin
+                z ~ dbern(0.3)
+                for i in 1:3
+                    w[i] ~ dbern(0.5)
+                end
+                x ~ dnorm(z + sum(w[]), 1)
+            end
+            model = compile(model_def, (; x=0.5))
+
+            draw = rand(StableRNG(1), model)
+            model_init = initialize!(model, draw)
+            @test model_init.evaluation_env.z == draw.z
+            @test model_init.evaluation_env.w == draw.w
+
+            for z in (false, true), w in ([true, false, true], [false, true, false])
+                model_init = initialize!(model, (; z=z, w=w))
+                @test model_init.evaluation_env.z == z
+                @test model_init.evaluation_env.w == w
+            end
+        end
+
+        @testset "initial values with missing entries" begin
+            model_def = @bugs begin
+                for i in 1:2
+                    p[i, 1:2] ~ ddirich(alpha[1:2])
+                    y[i, 1:2] ~ dmulti(p[i, 1:2], 3)
+                end
+            end
+            data = (; alpha=[1.0, 1.0], y=[1 2; 2 1])
+            inits = (; p=[missing missing; 0.3 0.7])
+            for model in (
+                compile(model_def, data, inits),
+                initialize!(compile(model_def, data), inits),
+            )
+                p = model.evaluation_env.p
+                @test eltype(p) == Float64
+                @test p[2, :] == [0.3, 0.7]
+                @test sum(p[1, :]) ≈ 1
+            end
         end
     end
 

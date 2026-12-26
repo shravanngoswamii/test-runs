@@ -66,15 +66,36 @@ struct EnumeratedSampler <: AbstractMCMC.AbstractSampler end
 
 validate_gibbs_component(::BUGSModel, _variables, _node_types, _sampler) = nothing
 
+function _select_gibbs_component_sampler(
+    node_types, (sampler, steps)::Tuple{AdvancedMH.MetropolisHastings,Integer}
+)
+    steps > 0 || throw(ArgumentError("The number of MH steps per sweep must be positive."))
+    selected = _select_gibbs_component_sampler(node_types, sampler)
+    return selected isa EnumeratedSampler ? selected : (selected, steps)
+end
+
+function _select_gibbs_component_sampler(_node_types, (sampler, steps)::Tuple{Any,Real})
+    throw(
+        ArgumentError(
+            "`(sampler, n)` repeats an `AdvancedMH.MetropolisHastings` update a positive " *
+            "integer `n` times per sweep; got `($(nameof(typeof(sampler))), $steps)`.",
+        ),
+    )
+end
+
 function _select_gibbs_component_sampler(node_types, sampler)
     finite_discrete = node_types .=== :discrete_finite
     if all(finite_discrete)
         return EnumeratedSampler()
     elseif any(finite_discrete)
+        # A mixed block cannot be enumerated, but MH can move on its joint support.
+        if sampler isa AdvancedMH.MetropolisHastings
+            return sampler
+        end
         throw(
             ArgumentError(
-                "Finite discrete variables must form a separate Gibbs block so that " *
-                "they can be sampled exactly from their full conditional.",
+                "Put finite discrete variables in a separate block for exact Gibbs, " *
+                "or use MetropolisHastings with a proposal on the block's joint support.",
             ),
         )
     elseif sampler isa EnumeratedSampler
@@ -86,7 +107,7 @@ end
 function _require_continuous_gibbs_component(variables, node_types, sampler_name)
     discrete_variables = [
         variable for (variable, node_type) in zip(variables, node_types) if
-        node_type === :discrete_finite || node_type === :discrete_infinite
+        node_type in (:discrete_finite, :discrete_infinite, :discrete_multivariate)
     ]
     isempty(discrete_variables) || throw(
         ArgumentError(
@@ -108,6 +129,16 @@ using potentially different sampling algorithms. It automatically handles variab
 expansion for array parameters and ensures gradient-based samplers have explicit
 AD backends. A block consisting only of finite discrete variables is always updated
 exactly with `EnumeratedSampler`, irrespective of the sampler supplied for that block.
+A block mixing finite discrete variables with other parameter types can instead use
+`AdvancedMH.MetropolisHastings`. Its proposal must be discrete on the coordinates of
+discrete variables and continuous on the others. `Gibbs` checks a proposal made of
+distributions against the block's coordinates and reports the order it expects.
+Use `(mh_sampler, n)` to take `n` Metropolis transitions on the same full conditional
+per sweep before advancing the next block. All-finite blocks still draw exactly once.
+When `model` is in `UseAutoMarginalization` mode, `Gibbs` runs collapsed Gibbs over only
+the continuous parameters (keeping marginalized discrete latents summed out inside each
+block's conditional); marginalized discrete variables must be omitted from `sampler_map`
+and are recovered during chain reconstruction.
 
 # Arguments
 - `model`: The BUGSModel to sample from
@@ -152,8 +183,16 @@ gibbs = Gibbs(model, sampler_map)
 - `ArgumentError`: If sampler map doesn't cover all model parameters exactly once
 """
 function Gibbs(model::BUGSModel, sampler_map::OrderedDict)
+    target_parameters = Model.sampled_parameters(model)
+    if model.evaluation_mode isa UseAutoMarginalization && isempty(target_parameters)
+        throw(
+            ArgumentError(
+                "Model has no continuous parameters to sample with Gibbs under " *
+                "UseAutoMarginalization; all parameters are marginalized out.",
+            ),
+        )
+    end
     verify_sampler_map(model, sampler_map)
-    model_parameters = model.graph_evaluation_data.model_parameters
     node_types = Dict(
         zip(model.graph_evaluation_data.sorted_nodes, Model._compute_node_types(model))
     )
@@ -161,7 +200,7 @@ function Gibbs(model::BUGSModel, sampler_map::OrderedDict)
     for (variable_group, sampler) in sampler_map
         variable_group_vec =
             (variable_group isa VarName) ? [variable_group] : variable_group
-        expanded_vars = expand_variables(variable_group_vec, model_parameters)
+        expanded_vars = expand_variables(variable_group_vec, target_parameters)
         component_node_types = map(variable -> node_types[variable], expanded_vars)
         selected_sampler = _select_gibbs_component_sampler(component_node_types, sampler)
         validate_gibbs_component(
@@ -195,6 +234,9 @@ using Mooncake
 # Use random-walk MH for all scalar parameters
 gibbs = Gibbs(model, RWMH([Normal(0, 0.1)]))
 
+# Take three of those transitions on each parameter per sweep
+gibbs = Gibbs(model, (RWMH([Normal(0, 0.1)]), 3))
+
 # Use HMC for all parameters (each updated individually)
 gibbs = Gibbs(model, (HMC(0.01, 10), AutoMooncake()))
 # Note: For gradient-based samplers, you must specify the AD backend
@@ -209,10 +251,11 @@ function Gibbs(
     sampler::Union{
         AbstractMCMC.AbstractSampler,
         Tuple{<:AbstractMCMC.AbstractSampler,<:ADTypes.AbstractADType},
+        Tuple{<:AdvancedMH.MetropolisHastings,<:Integer},
     },
 )
     sampler_map = OrderedDict([
-        variable => sampler for variable in model.graph_evaluation_data.model_parameters
+        variable => sampler for variable in Model.sampled_parameters(model)
     ])
     return Gibbs(model, sampler_map)
 end
@@ -228,7 +271,7 @@ allowing for future extensions and alternative state representations.
 abstract type AbstractGibbsState end
 
 """
-    GibbsState{E<:NamedTuple,C,T} <: AbstractGibbsState
+    GibbsState{E<:NamedTuple,C,T,G} <: AbstractGibbsState
 
 State for the Gibbs sampler containing current values and cached information.
 
@@ -241,6 +284,7 @@ State for the Gibbs sampler containing current values and cached information.
 - `evaluation_env::E`: Current values of all variables in the model
 - `cached_conditioned_models::C`: Pre-computed conditioned models for each parameter group
 - `sub_states::T`: States from sub-samplers (e.g., adaptation state for HMC/NUTS)
+- `gradient_models::G`: Chain-local AD preparations that accept new conditioning values
 
 # Notes
 The evaluation environment contains the current values of all variables (parameters,
@@ -248,10 +292,42 @@ data, and deterministic nodes). The cached conditioned models avoid recomputing
 the conditioning at each iteration. Sub-states allow stateful samplers like HMC
 to maintain their adaptation information across Gibbs iterations.
 """
-struct GibbsState{E<:NamedTuple,C,T} <: AbstractGibbsState
+struct GibbsState{E<:NamedTuple,C,T,G} <: AbstractGibbsState
     evaluation_env::E
     cached_conditioned_models::C
     sub_states::T  # States from sub-samplers (HMC, NUTS, etc.)
+    gradient_models::G
+end
+
+function _gibbs_gradient_model(state, group, model, adtype)
+    if Model._prep_takes_evaluation_env(adtype, model)
+        cached = get(state.gradient_models, group, nothing)
+        if cached !== nothing &&
+            cached.adtype === adtype &&
+            typeof(cached.base_model) === typeof(model)
+            return BUGSModelWithGradient(adtype, cached.prep, model)
+        end
+        return state.gradient_models[group] = BUGSModelWithGradient(model, adtype)
+    end
+    return BUGSModelWithGradient(model, adtype)
+end
+
+# A mixed MH proposal can promote integer counts to floats in the flat vector.
+# Restore scalar types when exact so other blocks can reuse their gradient preparations.
+function _keep_scalar_types(
+    evaluation_env::NamedTuple{names}, previous::NamedTuple{names}
+) where {names}
+    return map(_keep_scalar_type, evaluation_env, previous)
+end
+
+_keep_scalar_type(value, _previous) = value
+function _keep_scalar_type(value::Real, ::T) where {T<:Union{Bool,Int,Float64}}
+    value isa T && return value
+    # A continuous value initialized from an integer keeps the float it moved to.
+    T <: Integer && !(isinteger(value) && typemin(T) <= value <= typemax(T)) && return value
+    converted = convert(T, value)
+    # A value the old type cannot hold exactly, such as an integer above 2^53, is kept.
+    return converted == value ? converted : value
 end
 
 function gibbs_internal(
@@ -374,16 +450,17 @@ function verify_sampler_map(model::BUGSModel, sampler_map::OrderedDict)
         append!(all_variables_in_keys, variable_group_vec)
     end
 
-    # Get model parameters
-    model_parameters = model.graph_evaluation_data.model_parameters
+    # Get parameters moved by Gibbs (continuous only under UseAutoMarginalization)
+    target_parameters = Model.sampled_parameters(model)
+    all_model_parameters = model.graph_evaluation_data.model_parameters
 
-    # Track which model parameters are covered
+    # Track which target parameters are covered
     covered_parameters = Set{VarName}()
 
-    # For each variable in sampler map, find which model parameters it covers
+    # For each variable in sampler map, find which target parameters it covers
     for var in all_variables_in_keys
-        # Check if this variable exists in model parameters directly
-        if var in model_parameters
+        # Check if this variable exists in target parameters directly
+        if var in target_parameters
             if var in covered_parameters
                 throw(
                     ArgumentError(
@@ -394,8 +471,20 @@ function verify_sampler_map(model::BUGSModel, sampler_map::OrderedDict)
             push!(covered_parameters, var)
         else
             # Check for subsuming behavior
-            subsumed = filter(p -> AbstractPPL.subsumes(var, p), model_parameters)
+            subsumed = filter(p -> AbstractPPL.subsumes(var, p), target_parameters)
             if isempty(subsumed)
+                if model.evaluation_mode isa UseAutoMarginalization && (
+                    var in all_model_parameters ||
+                    any(p -> AbstractPPL.subsumes(var, p), all_model_parameters)
+                )
+                    throw(
+                        ArgumentError(
+                            "Variable $var is marginalized out under " *
+                            "UseAutoMarginalization and should not be included in " *
+                            "the Gibbs sampler map.",
+                        ),
+                    )
+                end
                 throw(ArgumentError("Sampler map contains variable not in the model: $var"))
             end
             # Add all subsumed parameters
@@ -413,7 +502,7 @@ function verify_sampler_map(model::BUGSModel, sampler_map::OrderedDict)
     end
 
     # Check for missing variables
-    missing_variables = setdiff(Set(model_parameters), covered_parameters)
+    missing_variables = setdiff(Set(target_parameters), covered_parameters)
     if !isempty(missing_variables)
         throw(
             ArgumentError(
@@ -447,12 +536,23 @@ function AbstractMCMC.step(
     verify_sampler_map(model, sampler.sampler_map)
 
     cached_conditioned_models = OrderedDict()
-    model_parameters = model.graph_evaluation_data.model_parameters
+    target_parameters = Model.sampled_parameters(model)
 
     for variables_to_update in keys(sampler.sampler_map)
-        variables_to_condition_on = setdiff(model_parameters, variables_to_update)
+        variables_to_condition_on = setdiff(target_parameters, variables_to_update)
         conditioned_model = AbstractPPL.condition(model, variables_to_condition_on)
-        if sampler.sampler_map[variables_to_update] isa EnumeratedSampler
+        if model.evaluation_mode isa UseAutoMarginalization
+            # Collapsed Gibbs: keep marginalized discrete latents summed out inside each
+            # continuous block's conditioned submodel.
+            conditioned_model = settrans(conditioned_model, true)
+            conditioned_model = set_evaluation_mode(
+                conditioned_model, UseAutoMarginalization()
+            )
+            conditioned_model.evaluation_mode isa UseAutoMarginalization || error(
+                "Could not enable UseAutoMarginalization for Gibbs block " *
+                "$(variables_to_update).",
+            )
+        elseif sampler.sampler_map[variables_to_update] isa EnumeratedSampler
             # Marginalization requires transformed mode; exact blocks are entirely discrete.
             conditioned_model = settrans(conditioned_model, true)
             conditioned_model = set_evaluation_mode(
@@ -467,7 +567,12 @@ function AbstractMCMC.step(
     end
     sub_states = Dict{Any,Any}()
     return model.evaluation_env,
-    GibbsState(model.evaluation_env, cached_conditioned_models, sub_states)
+    GibbsState(
+        model.evaluation_env,
+        cached_conditioned_models,
+        sub_states,
+        Dict{N,BUGSModelWithGradient}(),
+    )
 end
 
 """
@@ -509,32 +614,32 @@ function AbstractMCMC.step(
         sub_sampler = sampler.sampler_map[variables_to_update]
         sub_state = get(state.sub_states, variables_to_update, nothing)
 
+        if sub_sampler isa Tuple{<:AbstractMCMC.AbstractSampler,<:ADTypes.AbstractADType}
+            sub_sampler, adtype = sub_sampler
+            cond_model = _gibbs_gradient_model(
+                state, variables_to_update, cond_model, adtype
+            )
+        end
         if !isnothing(sub_state)
-            θ_new = getparams(cond_model)
-
-            if sub_sampler isa
-                Tuple{<:AbstractMCMC.AbstractSampler,<:ADTypes.AbstractADType}
-                _, ad_backend = sub_sampler
-                logdensitymodel = AbstractMCMC.LogDensityModel(
-                    Model.BUGSModelWithGradient(cond_model, ad_backend)
-                )
-            else
-                logdensitymodel = AbstractMCMC.LogDensityModel(cond_model)
-            end
-
+            θ_new = getparams(Model.base_bugs_model(cond_model))
+            logdensitymodel = AbstractMCMC.LogDensityModel(cond_model)
             sub_state = AbstractMCMC.setparams!!(logdensitymodel, sub_state, θ_new)
         end
 
-        evaluation_env, new_sub_state = gibbs_internal(
-            rng, cond_model, sub_sampler, sub_state
-        )
+        updated_env, new_sub_state = gibbs_internal(rng, cond_model, sub_sampler, sub_state)
+        evaluation_env = _keep_scalar_types(updated_env, evaluation_env)
 
         if !isnothing(new_sub_state)
             state.sub_states[variables_to_update] = new_sub_state
         end
     end
     return evaluation_env,
-    GibbsState(evaluation_env, state.cached_conditioned_models, state.sub_states)
+    GibbsState(
+        evaluation_env,
+        state.cached_conditioned_models,
+        state.sub_states,
+        state.gradient_models,
+    )
 end
 
 # The component samplers keep their own statistics, which `Gibbs` does not aggregate.

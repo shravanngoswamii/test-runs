@@ -20,52 +20,37 @@ The disease effect uses a corner-point constraint: the first level is fixed to z
 
 ```@example kidney
 using JuliaBUGS
-using Distributions
 
-# `censored` comes from Distributions; make it available inside `@bugs`:
-JuliaBUGS.@bugs_primitive censored
+example = JuliaBUGS.BUGSExamples.VOLUME_1.kidney
+kidney = JuliaBUGS.BUGSModelDef(example.model_def)
+```
 
-kidney = @bugs begin
-    for i in 1:N
-        for j in 1:M
-            # Survival times bounded below by censoring times:
-            t[i, j] ~ censored(dweib(r, mu[i, j]), var"t.cen"[i, j], nothing)
-            mu[i, j] = exp(alpha + var"beta.age" * age[i, j] + var"beta.sex" * sex[i] +
-                           var"beta.dis"[disease[i]] + b[i])
-        end
-        # Random effects:
-        b[i] ~ dnorm(0.0, tau)
-    end
+The original BUGS program, with its comments:
 
-    # Priors:
-    alpha ~ dnorm(0.0, 0.0001)
-    var"beta.age" ~ dnorm(0.0, 0.0001)
-    var"beta.sex" ~ dnorm(0.0, 0.0001)
-    # beta.dis[1] <- 0; # corner-point constraint
-    for k in 2:4
-        var"beta.dis"[k] ~ dnorm(0.0, 0.0001)
-    end
-    tau ~ dgamma(1.0E-3, 1.0E-3)
-    r ~ dgamma(1.0, 1.0E-3)
-    sigma = 1 / sqrt(tau) # s.d. of random effects
-end
+```@example kidney
+print(example.original_syntax_program)
 ```
 
 Names such as `var"beta.age"` and `var"t.cen"` are R-style dotted variable names carried over verbatim from the original BUGS program; Julia's `var"..."` syntax lets us keep the exact original names.
 
 ## Data
 
-The data set is large, so we load the bundled copy rather than typing it out:
+Here `N = 38` is the number of patients and `M = 2` is the maximum number of recurrences per patient. `t` holds the recurrence times (with `missing` entries where the observation is censored), `t.cen` holds the corresponding censoring times, `age` is the patient's age at each observation, `sex` is a 0/1 indicator, and `disease` codes the underlying disease type as an integer from 1 to 4.
 
 ```@example kidney
-data  = JuliaBUGS.BUGSExamples.VOLUME_1.kidney.data
-inits = JuliaBUGS.BUGSExamples.VOLUME_1.kidney.inits
+data = example.data
+```
+
+Calling the model definition with the data and initial values builds the model:
+
+```@example kidney
+inits = example.inits
 model = kidney(data, inits)
 ```
 
 We pass the example's published initial values as the second argument to `kidney` rather than calling `kidney(data)` alone: with a censored survival likelihood and vague priors, values drawn at random from the priors can land outside the valid range, so a sensible starting point makes construction and sampling reliable.
 
-Here `N = 38` is the number of patients and `M = 2` is the maximum number of recurrences per patient. `t` holds the recurrence times (with `missing` entries where the observation is censored), `t.cen` holds the corresponding censoring times, `age` is the patient's age at each observation, `sex` is a 0/1 indicator, and `disease` codes the underlying disease type as an integer from 1 to 4. All of the classic examples ship with the package in `JuliaBUGS.BUGSExamples`, bundling the model, data, initial values, and reference results together.
+The model, data, and initial values come from `JuliaBUGS.BUGSExamples.VOLUME_1.kidney`, which ships with the package.
 
 ## Sampling
 
@@ -90,7 +75,7 @@ summarystats(chain)
 BUGS-style initial values for this example are available as `JuliaBUGS.BUGSExamples.VOLUME_1.kidney.inits` and can be applied with `initialize!(model, inits)`.
 
 !!! note "Censored observations"
-    Several recurrence times in this data set are censored — we know only that the patient had gone at least `t.cen` days without a recurrence. This is expressed in the model with `censored(dweib(r, mu[i, j]), var"t.cen"[i, j], nothing)`, which lower-censors the Weibull distribution at the recorded censoring time. JuliaBUGS handles the censored likelihood automatically, so no special sampler setup is required.
+    Several recurrence times in this data set are censored: the time is missing and known only to exceed `t.cen[i, j]`, the time the patient was last seen without a recurrence. Inside `@bugs`, `censored(dweib(r, mu[i, j]), var"t.cen"[i, j], nothing)` is the BUGS `dweib(r, mu[i, j])C(t.cen[i, j], )`. A censored observation then contributes the Weibull probability of lasting beyond `t.cen[i, j]`, rather than a density at an observed time.
 
 ## Results
 

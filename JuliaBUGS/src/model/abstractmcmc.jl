@@ -28,13 +28,6 @@ function _prepare_and_sample(rng, model, sampler, args...; adtype, kwargs...)
     )
 end
 
-# `compile` creates node functions with `Core.eval`, so models compiled and sampled
-# within one function cross a world-age boundary. Keep wrapping and sampling in one
-# `invokelatest` call. A future compiler should represent node expressions as callable
-# data, removing both `Core.eval` and this boundary.
-_sample_in_latest_world(args...; kwargs...) =
-    Base.invokelatest(_prepare_and_sample, args...; kwargs...)
-
 function AbstractMCMC.sample(
     rng::Random.AbstractRNG,
     model::BUGSModel,
@@ -43,7 +36,7 @@ function AbstractMCMC.sample(
     adtype::Union{Nothing,ADTypes.AbstractADType}=nothing,
     kwargs...,
 )
-    return _sample_in_latest_world(rng, model, sampler, N_or_isdone; adtype, kwargs...)
+    return _prepare_and_sample(rng, model, sampler, N_or_isdone; adtype, kwargs...)
 end
 
 function AbstractMCMC.sample(
@@ -56,9 +49,7 @@ function AbstractMCMC.sample(
     adtype::Union{Nothing,ADTypes.AbstractADType}=nothing,
     kwargs...,
 )
-    return _sample_in_latest_world(
-        rng, model, sampler, parallel, N, nchains; adtype, kwargs...
-    )
+    return _prepare_and_sample(rng, model, sampler, parallel, N, nchains; adtype, kwargs...)
 end
 
 # Strip the model wrappers once, so the per-format `gen_chains` methods only need a
@@ -362,9 +353,11 @@ function draw_environment_and_logp(model::BUGSModel, sample::AbstractVector)
     return evaluate!!(model, sample)
 end
 function draw_environment_and_logp(model::BUGSModel, sample::NamedTuple)
-    model_with_env = BangBang.setproperty!!(
-        model, :evaluation_env, merge(model.evaluation_env, sample)
-    )
+    merged_env = merge(model.evaluation_env, sample)
+    if model.evaluation_mode isa UseAutoMarginalization
+        return evaluate!!(model, getparams(model, merged_env))
+    end
+    model_with_env = BangBang.setproperty!!(model, :evaluation_env, merged_env)
     return evaluate!!(model_with_env)
 end
 

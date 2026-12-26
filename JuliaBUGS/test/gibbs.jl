@@ -555,6 +555,117 @@ using StatsBase: mode
         using AdvancedMH: RWMH, StaticMH
         using Distributions: Product, fill
 
+        @testset "Multivariate discrete blocks reject continuous samplers" begin
+            @model function dm_block_model((; counts, y), alpha)
+                counts[1:3] ~ DirichletMultinomial(2, alpha)
+                y ~ Normal(counts[1], 1)
+            end
+            model = dm_block_model((; y=0.0), [1.0, 2.0, 3.0])
+
+            @test_throws r"AdvancedHMC cannot update discrete Gibbs variables" Gibbs(
+                model, (NUTS(0.65), ADTypes.AutoForwardDiff())
+            )
+            @test_throws r"SliceSampling cannot update discrete Gibbs variables" Gibbs(
+                model, SliceSampling.SliceSteppingOut(1.0)
+            )
+        end
+
+        @testset "Multinomial blocks use EnumeratedSampler in Gibbs" begin
+            p, y = [0.2, 0.3, 0.5], 1.75
+            model_def = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 2)
+                y ~ dnorm(2 * c[1] - c[2], 1)
+            end
+            model = compile(model_def, (; p, y, c=Vector{Union{Missing,Int}}(missing, 3)))
+            gibbs = Gibbs(model, (NUTS(0.65), ADTypes.AutoForwardDiff()))
+            @test only(values(gibbs.sampler_map)) isa JuliaBUGS.EnumeratedSampler
+
+            draws = AbstractMCMC.sample(
+                StableRNG(76), model, gibbs, 2000; discard_initial=100, progress=false
+            )
+            mass = Dict{NTuple{3,Int},Float64}()
+            for i in 1:3, j in 1:3
+                c = ntuple(k -> (i == k) + (j == k), 3)
+                mass[c] = get(mass, c, 0.0) + p[i] * p[j] * pdf(Normal(2c[1] - c[2], 1), y)
+            end
+            sampled = [Tuple(draw.params[@varname(c[1:3])]) for draw in draws]
+            for (c, w) in mass
+                @test count(==(c), sampled) / length(sampled) ≈ w / sum(values(mass)) atol =
+                    0.04
+            end
+        end
+
+        @testset "Collapsed Gibbs with UseAutoMarginalization" begin
+            p, y = [0.2, 0.3, 0.5], 1.75
+            def = @bugs begin
+                mu ~ dnorm(0, 1)
+                b ~ dnorm(0, 1)
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(mu + b + c[1], 1)
+            end
+            data = (; p, y, c=Vector{Union{Missing,Int}}(missing, 3))
+            marg_model = JuliaBUGS.set_evaluation_mode(
+                JuliaBUGS.settrans(compile(def, data, (; mu=0.0, b=0.0)), true),
+                JuliaBUGS.UseAutoMarginalization(),
+            )
+
+            @test_throws r"marginalized out under UseAutoMarginalization" Gibbs(
+                marg_model,
+                OrderedDict(
+                    @varname(mu) => (HMC(0.4, 5), ADTypes.AutoForwardDiff()),
+                    @varname(b) => SliceSampling.SliceSteppingOut(1.0),
+                    @varname(c) => JuliaBUGS.EnumeratedSampler(),
+                ),
+            )
+            all_discrete_def = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(c[1], 1)
+            end
+            all_discrete = JuliaBUGS.set_evaluation_mode(
+                JuliaBUGS.settrans(compile(all_discrete_def, (; p, y)), true),
+                JuliaBUGS.UseAutoMarginalization(),
+            )
+            @test_throws r"no continuous parameters" Gibbs(all_discrete, RWMH(1))
+            @test Set(
+                keys(Gibbs(marg_model, SliceSampling.SliceSteppingOut(1.0)).sampler_map)
+            ) == Set([[@varname(mu)], [@varname(b)]])
+
+            gibbs = Gibbs(
+                marg_model,
+                OrderedDict(
+                    @varname(mu) => (HMC(0.4, 5), ADTypes.AutoForwardDiff()),
+                    @varname(b) => SliceSampling.SliceSteppingOut(1.0),
+                ),
+            )
+            _, init_state = AbstractMCMC.step(
+                StableRNG(85), AbstractMCMC.LogDensityModel(marg_model), gibbs
+            )
+            @test all(
+                cm ->
+                    cm.evaluation_mode isa JuliaBUGS.UseAutoMarginalization &&
+                        LogDensityProblems.dimension(cm) == 1,
+                values(init_state.cached_conditioned_models),
+            )
+
+            draws = AbstractMCMC.sample(
+                StableRNG(85), marg_model, gibbs, 1000; discard_initial=200, progress=false
+            )
+            # Conditional on c[1], E[mu | c, y] = E[b | c, y] = (y - c[1]) / 3, Var = 2/3.
+            weights = [p[i] * pdf(Normal(i == 1, sqrt(3)), y) for i in 1:3]
+            q = first(weights) / sum(weights)
+            mus = [draw.params[@varname(mu)] for draw in draws]
+            bs = [draw.params[@varname(b)] for draw in draws]
+            counts = [draw.params[@varname(c[1:3])] for draw in draws]
+            @test mean(mus) ≈ (y - q) / 3 atol = 0.13
+            @test mean(bs) ≈ (y - q) / 3 atol = 0.13
+            @test var(mus) ≈ 2 / 3 + q * (1 - q) / 9 atol = 0.15
+            @test all(c -> insupport(Multinomial(1, p), c) && eltype(c) == Int, counts)
+            @test mean(first, counts) ≈ q atol = 0.07
+            @test draws[1].stats.lp ≈ LogDensityProblems.logdensity(
+                marg_model, [draws[1].params[@varname(mu)], draws[1].params[@varname(b)]]
+            )
+        end
+
         @testset "Gradient-based samplers with AD backends" begin
             model_def = @bugs begin
                 μ ~ Normal(0, 10)
@@ -670,7 +781,9 @@ using StatsBase: mode
             @test mean(exp.(log_σ_samples)) > 0.1 && mean(exp.(log_σ_samples)) < 3  # Wider range for σ
         end
 
-        @testset "Continuous blocks target their full conditionals" begin
+        @testset "Continuous blocks target their full conditionals: $adtype" for adtype in (
+            ADTypes.AutoForwardDiff(), ADTypes.AutoMooncake(; config=nothing)
+        )
             model_def = @bugs begin
                 x ~ Normal(0, 1)
                 y ~ Normal(x, 1)
@@ -680,7 +793,7 @@ using StatsBase: mode
             gibbs = Gibbs(
                 model,
                 OrderedDict(
-                    @varname(x) => (HMC(0.2, 5), ADTypes.AutoForwardDiff()),
+                    @varname(x) => (HMC(0.2, 5), adtype),
                     @varname(y) => RWMH([Normal(0, 0.8)]),
                 ),
             )
@@ -696,6 +809,81 @@ using StatsBase: mode
 
             @test mean(chain[:x]) ≈ 1 / 3 atol = 0.06
             @test mean(chain[:y]) ≈ 2 / 3 atol = 0.06
+        end
+
+        @testset "Graph-mode Mooncake preparation is reused across Gibbs sweeps" begin
+            model_def = @bugs begin
+                x ~ Normal(0, 1)
+                for i in 1:2
+                    n[i] ~ dpois(exp(x))
+                    y[i] ~ dnorm(n[i], 1)
+                end
+            end
+            model = compile(model_def, (; y=[2.0, 5.0]), (; x=0.0, n=[1, 4]))
+            adtype = ADTypes.AutoMooncake(; config=nothing)
+            x_block = [@varname(x)]
+            gibbs = Gibbs(
+                model,
+                OrderedDict(
+                    @varname(x) => (HMC(0.2, 5), adtype),
+                    @varname(n) => StaticMH([Poisson(2), Poisson(5)]),
+                ),
+            )
+            lmodel = AbstractMCMC.LogDensityModel(model)
+
+            _, state0 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs)
+            _, other0 = AbstractMCMC.step(StableRNG(102), lmodel, gibbs)
+            @test isempty(state0.gradient_models)
+            @test state0.gradient_models !== other0.gradient_models
+
+            _, state1 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs, state0)
+            @test haskey(state1.gradient_models, x_block)
+            cached_prep = state1.gradient_models[x_block].prep
+
+            _, state2 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs, state1)
+            @test state2.gradient_models[x_block].prep === cached_prep
+
+            # Swapping evaluation_env on the reused preparation must match a fresh one.
+            updated_n = convert(typeof(state1.evaluation_env.n), [6, 1])
+            updated_env = merge(state1.evaluation_env, (; n=updated_n))
+            updated_cond = JuliaBUGS.BUGSModel(
+                state1.cached_conditioned_models[x_block]; evaluation_env=updated_env
+            )
+            reused = JuliaBUGS.BUGSModelWithGradient(adtype, cached_prep, updated_cond)
+            fresh = JuliaBUGS.BUGSModelWithGradient(updated_cond, adtype)
+            q = [0.75]
+            lp_reused, g_reused = LogDensityProblems.logdensity_and_gradient(reused, q)
+            lp_fresh, g_fresh = LogDensityProblems.logdensity_and_gradient(fresh, q)
+            @test lp_reused ≈ lp_fresh
+            @test g_reused ≈ g_fresh
+            @test g_reused[1] ≈ -q[1] + sum(updated_env.n) - 2 * exp(q[1])
+
+            # Accepting or rejecting a count must leave the gradient preparation reusable.
+            scalar_def = @bugs begin
+                x ~ Normal(0, 1)
+                n ~ dpois(exp(x))
+                y ~ dnorm(n, 1)
+            end
+            scalar_model = compile(scalar_def, (; y=2.0), (; x=0.0, n=1))
+            scalar_gibbs = Gibbs(
+                scalar_model,
+                OrderedDict(
+                    @varname(x) => (HMC(0.2, 5), adtype),
+                    @varname(n) => StaticMH([Poisson(2)]),
+                ),
+            )
+            scalar_lmodel = AbstractMCMC.LogDensityModel(scalar_model)
+            rng = StableRNG(103)
+            _, state = AbstractMCMC.step(rng, scalar_lmodel, scalar_gibbs)
+            preps, n_values = Any[], Int[]
+            for _ in 1:30
+                _, state = AbstractMCMC.step(rng, scalar_lmodel, scalar_gibbs, state)
+                push!(preps, state.gradient_models[x_block].prep)
+                push!(n_values, state.evaluation_env.n)
+            end
+            @test all(prep -> prep === first(preps), preps)
+            # Both outcomes occurred: n moved on some sweeps and kept its value on others.
+            @test 1 < length(unique(n_values)) < length(n_values)
         end
 
         @testset "Finite discrete blocks use exact Gibbs updates" begin

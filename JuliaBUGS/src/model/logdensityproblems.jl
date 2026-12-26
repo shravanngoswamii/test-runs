@@ -1,9 +1,7 @@
 using LogDensityProblems
 
 function _eval_logdensity(model, ::UseGeneratedLogDensityFunction, x)
-    return Base.invokelatest(
-        model.log_density_computation_function, model.evaluation_env, x
-    )
+    return model.log_density_computation_function(model.evaluation_env, x)
 end
 
 function _eval_logdensity(model, ::UseGraph, x)
@@ -16,12 +14,16 @@ function _eval_logdensity(model, ::UseAutoMarginalization, x)
     return log_densities.tempered_logjoint
 end
 
+# A point outside the support, or one whose covariance matrix is not positive
+# definite, has zero density, and a sampler must be able to reject it rather than stop.
+is_impossible_point(e) = e isa DomainError || e isa LinearAlgebra.PosDefException
+
 function LogDensityProblems.logdensity(model::BUGSModel, x::AbstractArray)
     try
         return _eval_logdensity(model, model.evaluation_mode, x)
     catch e
         T = float(eltype(x))
-        e isa DomainError && return T(-Inf)
+        is_impossible_point(e) && return T(-Inf)
         rethrow(e)
     end
 end
@@ -109,13 +111,21 @@ grad_model = JuliaBUGS.BUGSModelWithGradient(model, AutoMooncake(; config=nothin
 ```
 """
 function BUGSModelWithGradient(model::BUGSModel, adtype::ADTypes.AbstractADType)
+    if ccall(:jl_generating_output, Cint, ()) == 1
+        throw(
+            ArgumentError(
+                "Prepare BUGSModelWithGradient after package loading; AD caches cannot be stored in a package image. " *
+                "Store the base BUGSModel during precompilation instead.",
+            ),
+        )
+    end
     x = getparams(model)
     _require_ad_integration(adtype, x)
 
     # Check AD backend compatibility with evaluation mode
     model = _check_ad_compatibility(model, adtype)
 
-    prep = _prepare_logdensity_gradient(adtype, model, x)
+    prep = JuliaBUGS._prepare_opaque_gradient(adtype, model, x)
     return BUGSModelWithGradient(adtype, prep, model)
 end
 
@@ -209,23 +219,36 @@ function _logdensity_for_gradient(x::AbstractVector, model::BUGSModel)
     return _eval_logdensity(model, model.evaluation_mode, x)
 end
 
-function _generated_logdensity_for_gradient(model::BUGSModel)
-    f = model.log_density_computation_function
-    env = model.evaluation_env
-    return x -> f(env, x)
+# The generated function reads the evaluation environment and owns its work arrays.
+struct _GeneratedLogDensity{F}
+    f::F
+end
+
+(g::_GeneratedLogDensity)(x, env) = g.f(env, x)
+
+# Whether a preparation reads `evaluation_env` at each call instead of capturing it, so
+# that it stays valid for a model whose environment holds new values of the same types.
+# Preparing, calling, and reusing a preparation must all agree on this.
+function _prep_takes_evaluation_env(adtype::ADTypes.AbstractADType, model::BUGSModel)
+    return adtype isa ADTypes.AutoMooncake && model.evaluation_mode isa UseGraph
 end
 
 function _prepare_logdensity_gradient(
     adtype::ADTypes.AbstractADType, model::BUGSModel, x::AbstractVector
 )
     if model.evaluation_mode isa UseGeneratedLogDensityFunction
-        # The generated log-density function is created by Core.eval when the
-        # evaluation mode is selected. AbstractPPL.prepare probes the target
-        # immediately, so prepare this target in the latest world age without
-        # putting invokelatest inside the function differentiated by AD.
-        return Base.invokelatest(
-            AbstractPPL.prepare, adtype, _generated_logdensity_for_gradient(model), x
-        )
+        problem = _GeneratedLogDensity(model.log_density_computation_function)
+        return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
+    elseif _prep_takes_evaluation_env(adtype, model)
+        # The graph stays fixed in a Gibbs block, but the other blocks change its inputs.
+        # Passing them straight to evaluation keeps the model's constructor out of AD.
+        problem = function (q, env)
+            _, log_densities = evaluate_with_values!!(
+                model, q, env; transformed=model.transformed
+            )
+            return log_densities.tempered_logjoint
+        end
+        return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif adtype isa ADTypes.AutoMooncake
         # Mooncake's forward-mode path currently treats AbstractPPL context
         # arguments as AD inputs, but reverse mode can capture the model here so
@@ -245,11 +268,21 @@ function LogDensityProblems.logdensity_and_gradient(
     model::BUGSModelWithGradient, x::AbstractVector
 )
     try
-        logp, grad = AbstractPPL.value_and_gradient!!(model.prep, x)
+        base = model.base_model
+        logp, grad = if _prep_takes_evaluation_env(model.adtype, base)
+            AbstractPPL.value_and_gradient!!(model.prep, x; context=(base.evaluation_env,))
+        else
+            AbstractPPL.value_and_gradient!!(model.prep, x)
+        end
         return (logp, copy(grad))
     catch e
-        if e isa DomainError
-            T = float(eltype(x))
+        T = float(eltype(x))
+        e isa DomainError && return (T(-Inf), fill(T(NaN), length(x)))
+        # Differentiating can leave a matrix a rounding error from symmetric where the
+        # value itself is fine, so a failed factorization rejects the point only if the
+        # density there is not finite either, and is otherwise reported.
+        if e isa LinearAlgebra.PosDefException &&
+            !isfinite(LogDensityProblems.logdensity(model.base_model, x))
             return (T(-Inf), fill(T(NaN), length(x)))
         end
         rethrow(e)

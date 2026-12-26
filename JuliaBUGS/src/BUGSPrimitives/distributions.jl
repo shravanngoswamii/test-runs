@@ -21,14 +21,14 @@ end
     dlogis(μ, τ)
 
 Return an instance of [Logistic](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Logistic) 
-with location parameter ``μ`` and scale parameter ``\\frac{1}{√τ}``.
+with location parameter ``μ`` and scale parameter ``\\frac{1}{τ}``.
 
 ```math
-p(x|μ,τ) = \\frac{\\sqrt{τ} e^{-\\sqrt{τ}(x-μ)}}{(1+e^{-\\sqrt{τ}(x-μ)})^2}
+p(x|μ,τ) = \\frac{τ e^{τ(x-μ)}}{(1+e^{τ(x-μ)})^2}
 ```
 """
 function dlogis(μ, τ)
-    s = 1 / √τ
+    s = 1 / τ
     return Logistic(μ, s)
 end
 
@@ -74,7 +74,7 @@ If ``μ = 0`` and ``σ = 1``, the function returns an instance of [TDist](https:
 with ``ν`` degrees of freedom, location ``μ``, and scale ``σ = \\frac{1}{\\sqrt{τ}}``. Otherwise, it returns an instance of [`TDistShiftedScaled`](@ref).
 
 ```math
-p(x|ν,μ,σ) = \\frac{Γ((ν+1)/2)}{Γ(ν/2) \\sqrt{νπσ}}
+p(x|ν,μ,σ) = \\frac{Γ((ν+1)/2)}{Γ(ν/2) \\sqrt{νπ} σ}
 \\left(1+\\frac{1}{ν}\\left(\\frac{x-μ}{σ}\\right)^2\\right)^{-\\frac{ν+1}{2}}
 ```
 """
@@ -91,14 +91,14 @@ end
     ddexp(μ, τ)
 
 Return an instance of [Laplace (Double Exponential)](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Laplace) 
-with location ``μ`` and scale ``\\frac{1}{\\sqrt{τ}}``.
+with location ``μ`` and scale ``\\frac{1}{τ}``.
 
 ```math
-p(x|μ,τ) = \\frac{\\sqrt{τ}}{2} e^{-\\sqrt{τ} |x-μ|}
+p(x|μ,τ) = \\frac{τ}{2} e^{-τ |x-μ|}
 ```
 """
 function ddexp(μ, τ)
-    b = 1 / √τ
+    b = 1 / τ
     return Laplace(μ, b)
 end
 
@@ -179,6 +179,65 @@ end
 
 function Distributions.truncated(::Flat, ::Nothing, r::Real)
     return RightTruncatedFlat(r)
+end
+
+"""
+    censored(dist, lower, upper)
+
+What BUGS's `x ~ dist C(lower, upper)` means, and what `censored` means in a `@bugs`
+program: `x` lies between the bounds, with `dist`'s own density there. Either bound can be
+`nothing`. A missing censored observation becomes a parameter confined to the bounds, and
+integrating it out leaves `P(lower ≤ X ≤ upper)`, the censored likelihood.
+
+Unlike `Distributions.censored`, it puts no mass on the bounds. `@model` code, and code
+outside a model, keep the `censored` their module has.
+"""
+censored(dist::UnivariateDistribution, lower, upper) = BUGSCensored(dist, lower, upper)
+
+"""
+    BUGSCensored
+
+`dist`'s density restricted to `[lower, upper]` and not renormalized, unlike `truncated`,
+and with no mass piled on the bounds, unlike `Distributions.censored`. See
+[`JuliaBUGS.BUGSPrimitives.censored`](@ref).
+"""
+struct BUGSCensored{S<:ValueSupport,D<:UnivariateDistribution{S},L,U} <:
+       UnivariateDistribution{S}
+    dist::D
+    lower::L
+    upper::U
+end
+
+_above(d::BUGSCensored, x) = d.lower === nothing || x >= d.lower
+_below(d::BUGSCensored, x) = d.upper === nothing || x <= d.upper
+
+function Distributions.minimum(d::BUGSCensored)
+    return d.lower === nothing ? minimum(d.dist) : max(d.lower, minimum(d.dist))
+end
+function Distributions.maximum(d::BUGSCensored)
+    return d.upper === nothing ? maximum(d.dist) : min(d.upper, maximum(d.dist))
+end
+Distributions.insupport(d::BUGSCensored, x::Real) = _above(d, x) && _below(d, x)
+
+function Distributions.logpdf(d::BUGSCensored, x::Real)
+    return insupport(d, x) ? logpdf(d.dist, x) : oftype(float(logpdf(d.dist, x)), -Inf)
+end
+Distributions.pdf(d::BUGSCensored, x::Real) = exp(logpdf(d, x))
+
+# Inverting on the log scale keeps a draw finite when the bound is far into the tail, where
+# `truncated` inverts a probability that has underflowed and returns `Inf`.
+function Base.rand(rng::Random.AbstractRNG, d::BUGSCensored{Continuous})
+    if d.upper === nothing && d.lower !== nothing
+        x = invlogccdf(d.dist, logccdf(d.dist, d.lower) - Random.randexp(rng))
+        return max(x, d.lower)
+    elseif d.lower === nothing && d.upper !== nothing
+        x = invlogcdf(d.dist, logcdf(d.dist, d.upper) - Random.randexp(rng))
+        return min(x, d.upper)
+    end
+    return rand(rng, truncated(d.dist, d.lower, d.upper))
+end
+function Base.rand(rng::Random.AbstractRNG, d::BUGSCensored)
+    return rand(rng, truncated(d.dist, d.lower, d.upper))
 end
 
 """
@@ -272,7 +331,7 @@ p(x|a,b) = \\frac{a b^a}{x^{a+1}}
 ```
 """
 function dpar(a, b)
-    return Pareto(b, a)
+    return Pareto(a, b)
 end
 
 """
@@ -288,13 +347,8 @@ p(x|μ,σ,η) = \\frac{1}{σ} \\left(1 + η \\frac{x - μ}{σ}\\right)^{-\\frac{
 where ``\\frac{η(x - μ)}{σ} > -1``.
 """
 function dgev(μ, σ, η)
-    if 1 + η * (σ / μ) ≤ 0
-        throw(
-            DomainError(
-                (μ, σ, η),
-                "The expression 1 + η ((x - μ)/σ) must be greater than zero for the function to be defined.",
-            ),
-        )
+    if σ ≤ 0
+        throw(DomainError((μ, σ, η), "Requires σ > 0"))
     end
     return GeneralizedExtremeValue(μ, σ, η)
 end
@@ -371,6 +425,12 @@ function dbeta(a, b)
     return Beta(a, b)
 end
 
+# A precision or scale matrix computed from parameters can come out a rounding error
+# away from symmetric, as the inverse of a matrix of dual numbers does, and `PDMat`
+# rejects it as not Hermitian. Averaging it with its transpose is exact for a matrix
+# that is already symmetric, and cheap next to the Cholesky factorization that follows.
+_pdmat(M::AbstractMatrix) = PDMat((M .+ transpose(M)) ./ 2)
+
 # `Distributions.MvNormalCanon` provides this parameterization, but it errors on ReverseDiff (others, including 
 # ForwardDiff, Mooncake, etc. seems to be fine). The reason for error seems to be that `MvNormalCanon` uses 
 # `PDMat` and `PDMat` uses `PDMats.quad` which does `chol_upper` (https://github.com/JuliaStats/PDMats.jl/blob/5e7d88ec271df4bd12accc16eb56e7a9e14043fb/src/chol.jl#L49-L69)
@@ -387,7 +447,7 @@ p(x|μ,T) = (2π)^{-k/2} |T|^{1/2} e^{-1/2 (x-μ)' T (x-μ)}
 where ``k`` is the dimension of `x`.
 """
 function dmnorm(μ::AbstractVector, T::AbstractMatrix)
-    return MvNormal(μ, _inv(PDMat(T)))
+    return MvNormal(μ, _inv(_pdmat(T)))
 end
 
 """
@@ -402,7 +462,7 @@ p(x|k,μ,Σ) = \\frac{\\Gamma((k+d)/2)}{\\Gamma(k/2) (k\\pi)^{p/2} |Σ|^{1/2}} \
 where ``p`` is the dimension of ``x``.
 """
 function dmt(μ::AbstractVector, T::AbstractMatrix, k)
-    return MvTDist(k, μ, _inv(PDMat(T)))
+    return MvTDist(k, μ, _inv(_pdmat(T)))
 end
 
 """
@@ -424,7 +484,7 @@ function dwish(R::AbstractMatrix, k)
             ),
         )
     end
-    return Wishart(k, _inv(PDMat(R)))
+    return Wishart(k, _inv(_pdmat(R)))
 end
 
 """
@@ -504,11 +564,13 @@ end
     dgeom(θ)
 
 Returns an instance of [Geometric](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Geometric) 
-with success probability `θ`.
+with success probability `θ`. `x` counts the failures before the first success.
 
 ```math
-p(x|θ) = (1 - θ)^{x-1} θ
+p(x|θ) = (1 - θ)^{x} θ
 ```
+
+where ``x \\in \\{0, 1, 2, \\ldots\\}``.
 """
 function dgeom(θ)
     return Geometric(θ)
@@ -537,7 +599,7 @@ Returns an instance of [Beta Binomial](https://juliastats.org/Distributions.jl/l
 with number of trials `n` and shape parameters `a` and `b`.
 
 ```math
-P(x|a, b, n) = \\frac{\\binom{n}{x} \\binom{a + b - 1}{a + x - 1}}{\\binom{a + b + n - 1}{n}}
+P(x|a, b, n) = \\frac{\\binom{a + x - 1}{x} \\binom{b + n - x - 1}{n - x}}{\\binom{a + b + n - 1}{n}}
 ```
 """
 function dbetabin(a, b, n)
@@ -557,7 +619,7 @@ p(x | n₁, n₂, m₁, \\psi) = \\frac{\\binom{n₁}{x} \\binom{n₂}{m₁ - x}
 ```
 where ``u_0 = \\max(0, m₁-n₂), u_1 = \\min(n₁,m₁),`` and ``u_0 \\leq x \\leq u_1``
 """
-function dhyper(n1, n2, m1, ψ)
+function dhyper(n1, n2, m1, ψ=1)
     if ψ != 1
         throw(ArgumentError("dhyper only supports ψ = 1"))
     end

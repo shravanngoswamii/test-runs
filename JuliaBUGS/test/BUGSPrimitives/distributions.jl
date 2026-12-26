@@ -39,6 +39,45 @@ end
     @test pdf(JuliaBUGS.dweib(1.0, 3.0), 0.7) ≈ pdf(Exponential(1 / 3.0), 0.7)
 end
 
+@testset "dlogis matches the BUGS parameterization" begin
+    # BUGS: p(x | μ, τ) = τ * exp(τ * (x - μ)) / (1 + exp(τ * (x - μ)))^2
+    bugs_logis_pdf(x, μ, τ) = τ * exp(τ * (x - μ)) / (1 + exp(τ * (x - μ)))^2
+    for (μ, τ) in ((0.0, 4.0), (1.5, 0.5), (-2.0, 3.0), (0.0, 1.0)),
+        x in (-1.2, 0.0, 0.3, 2.5)
+
+        d = JuliaBUGS.dlogis(μ, τ)
+        @test pdf(d, x) ≈ bugs_logis_pdf(x, μ, τ)
+        @test logpdf(d, x) ≈ log(bugs_logis_pdf(x, μ, τ))
+    end
+end
+
+@testset "ddexp matches the BUGS parameterization" begin
+    # BUGS: p(x | μ, τ) = (τ / 2) * exp(-τ * |x - μ|)
+    bugs_dexp_pdf(x, μ, τ) = (τ / 2) * exp(-τ * abs(x - μ))
+    for (μ, τ) in ((0.0, 4.0), (1.5, 0.5), (-2.0, 3.0), (0.0, 1.0)),
+        x in (-1.2, 0.0, 0.3, 1.5, 2.5)
+
+        d = JuliaBUGS.ddexp(μ, τ)
+        @test pdf(d, x) ≈ bugs_dexp_pdf(x, μ, τ)
+        @test logpdf(d, x) ≈ log(bugs_dexp_pdf(x, μ, τ))
+    end
+end
+
+@testset "dpar matches the BUGS parameterization" begin
+    # BUGS: p(x | a, b) = a * b^a / x^(a + 1), for x >= b (shape a, scale b)
+    bugs_par_pdf(x, a, b) = x >= b ? a * b^a / x^(a + 1) : 0.0
+    for (a, b) in ((2.5, 1.2), (1.2, 2.5), (0.5, 3.0), (4.0, 0.5))
+        d = JuliaBUGS.dpar(a, b)
+        @test shape(d) == a
+        @test scale(d) == b
+        @test minimum(d) == b
+        for x in (b * 0.5, b, b * 1.5, b + 3.0)
+            @test pdf(d, x) ≈ bugs_par_pdf(x, a, b)
+            @test logpdf(d, x) ≈ (x >= b ? log(bugs_par_pdf(x, a, b)) : -Inf)
+        end
+    end
+end
+
 @testset "dt with non-standard location/scale can be sampled" begin
     using StableRNGs: StableRNG
     using Statistics: median, quantile
@@ -60,4 +99,63 @@ end
     @test model isa JuliaBUGS.BUGSModel
     @test model.transformed_param_length == 1
     @test isfinite(LogDensityProblems.logdensity(model, [0.3]))
+end
+
+@testset "a C() draw stays finite with its bound far into the tail" begin
+    # dweib(1, 9) survives past 149 with probability exp(-1341), which underflows.
+    d = JuliaBUGS.BUGSPrimitives.censored(dweib(1, 9), 149, nothing)
+    draws = [rand(d) for _ in 1:1000]
+    @test all(x -> isfinite(x) && x >= 149, draws)
+    # The excess over the bound is exponential with rate 9, the Weibull being memoryless at shape 1.
+    @test mean(draws .- 149) ≈ 1 / 9 rtol = 0.15
+
+    d = JuliaBUGS.BUGSPrimitives.censored(dnorm(0, 1), nothing, -40)
+    @test all(x -> isfinite(x) && x <= -40, [rand(d) for _ in 1:1000])
+end
+
+@testset "C() keeps the density inside the bounds without renormalizing" begin
+    d = JuliaBUGS.BUGSPrimitives.censored(dnorm(0, 1), -1, 2)
+    @test (minimum(d), maximum(d)) == (-1, 2)
+    @test logpdf(d, 0.5) == logpdf(Normal(), 0.5)
+    @test pdf(d, 3.0) == 0
+    @test all(x -> -1 <= x <= 2, [rand(d) for _ in 1:100])
+
+    # A missing count known to be at least 5 carries P(X >= 5).
+    p = JuliaBUGS.BUGSPrimitives.censored(dpois(3), 5, nothing)
+    @test p isa DiscreteUnivariateDistribution
+    @test logpdf(p, 4) == -Inf
+    @test sum(k -> pdf(p, k), 5:100) ≈ ccdf(Poisson(3), 4)
+    @test all(>=(5), [rand(p) for _ in 1:100])
+end
+
+@testset "a C() bijector differentiates cleanly with its bound far into the tail" begin
+    # Built through `truncated`, the bijector ran CDFs that ReverseDiff turned into NaN here.
+    function f(x)
+        d = JuliaBUGS.BUGSPrimitives.censored(Weibull(1.0, 1 / x[1]), 149.0, nothing)
+        return x[1] + Bijectors.bijector(d)(150.0)
+    end
+    @test ReverseDiff.gradient(f, [9.0]) == [1.0]
+end
+
+@testset "dgev accepts valid parameters" begin
+    @test JuliaBUGS.BUGSPrimitives.dgev(0.0, 1.0, -0.2) ==
+        GeneralizedExtremeValue(0.0, 1.0, -0.2)
+    @test_throws DomainError JuliaBUGS.BUGSPrimitives.dgev(0.0, -1.0, 0.2)
+end
+
+@testset "dhyper defaults to ψ = 1" begin
+    @test JuliaBUGS.BUGSPrimitives.dhyper(5, 4, 3) == Hypergeometric(5, 4, 3)
+    @test_throws ArgumentError JuliaBUGS.BUGSPrimitives.dhyper(5, 4, 3, 2)
+end
+
+@testset "dbetabin matches the BUGS density" begin
+    # BUGS: p(x | a, b, n) = C(a + x - 1, x) C(b + n - x - 1, n - x) / C(a + b + n - 1, n)
+    a, b, n = 2, 3, 4
+    d = JuliaBUGS.BUGSPrimitives.dbetabin(a, b, n)
+    for x in 0:n
+        bugs =
+            binomial(a + x - 1, x) * binomial(b + n - x - 1, n - x) /
+            binomial(a + b + n - 1, n)
+        @test pdf(d, x) ≈ bugs
+    end
 end

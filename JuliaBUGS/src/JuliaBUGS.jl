@@ -32,6 +32,10 @@ export @of
 
 include("BUGSPrimitives/BUGSPrimitives.jl")
 using .BUGSPrimitives
+# Model code runs in this module, so `censored` there has the BUGS `C()` meaning rather
+# than that of `Distributions.censored`. `rank` and `logdet` are also exported by
+# LinearAlgebra, which leaves them undefined here unless they are imported by name.
+using .BUGSPrimitives: censored, rank, logdet
 
 include("parser/Parser.jl")
 using .Parser
@@ -67,9 +71,26 @@ end
 
 Base.show(io::IO, ::BUGSModelDef) = print(io, "BUGSModelDef(…)")
 
+# Printed as the `@bugs` block that defines it, where `Expr` printing gives `quote` and `for i = 1:N`.
 function Base.show(io::IO, ::MIME"text/plain", m::BUGSModelDef)
-    println(io, "BUGSModelDef:")
-    return print(io, m.model_def)
+    println(io, "@bugs begin")
+    show_statements(io, m.model_def, 4)
+    return print(io, "end")
+end
+
+function show_statements(io::IO, ex, indent::Int)
+    if Meta.isexpr(ex, :block)
+        for arg in ex.args
+            arg isa LineNumberNode || show_statements(io, arg, indent)
+        end
+    elseif Meta.isexpr(ex, :for)
+        var, range = ex.args[1].args
+        println(io, " "^indent, "for ", Expr(:call, :in, var, range))
+        show_statements(io, ex.args[2], indent + 4)
+        println(io, " "^indent, "end")
+    else
+        println(io, " "^indent, ex)
+    end
 end
 
 """
@@ -99,6 +120,7 @@ macro bugs(prog::String, replace_period::Bool=true, no_enclosure::Bool=false)
 end
 
 include("graphs.jl")
+include("opaque_closure.jl")
 include("compiler_pass.jl")
 
 """
@@ -440,7 +462,7 @@ function compile(
 
     # If adtype provided, wrap with gradient capabilities
     if adtype !== nothing
-        return Base.invokelatest(Model.BUGSModelWithGradient, base_model, adtype)
+        return Model.BUGSModelWithGradient(base_model, adtype)
     end
 
     return base_model

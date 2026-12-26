@@ -1,10 +1,79 @@
 # JuliaBUGS Changelog
 
+## 0.18.6
+
+### Improvements
+
+- A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
+
+## 0.18.5
+
+### Bug Fixes
+
+- Auto-marginalization no longer overflows the stack on large models. A log density, its gradient, and latent recovery made one nested call for every node, so Cervix, with 10114 nodes, needed `ulimit -s` raised far above the default (#584, closes #558).
+- `initialize!` now accepts `Bool` values, so a draw from `rand(model)` can be used to initialize a model with `dbern`. It threw a `MethodError` (closes #593).
+- `dhyper(n₁, n₂, m₁)` now uses the documented default `ψ = 1`. The docstrings for `dbetabin`, `dt`, and `dgeom` now give the correct formulas (#590).
+
+## 0.18.4
+
+### Bug Fixes
+
+- `step(x)` now returns 1 at `x = 0`, as BUGS and JAGS define it. It returned 0, so a count tested with `step(n - 1)` missed every `n = 1`. Models whose `step` argument can be exactly zero give different results (#572).
+- `rank(v, i)` now returns the number of elements of `v` that are less than or equal to `v[i]`, as BUGS defines it. It returned the `i`-th smallest value, which is what `ranked` does (#581).
+- `rank` and `logdet` now work in `@bugs` models. LinearAlgebra exports both names too, so a model that called either one failed to compile (#586).
+- `logfact(x)` now accepts non-integer arguments and arguments above 20, which threw (#581).
+- `dgev` no longer rejects valid parameters. A check unrelated to the support made the log density `-Inf` for some locations, such as every `μ` in `[0, 0.2]` for `dgev(μ, 1, -0.2)` (#583, closes #582).
+- `dgev` with a scale `σ ≤ 0` now gives a log density of `-Inf`, like other invalid parameters, instead of an error that stopped sampling (#586).
+- Generated log density no longer changes stored model values or shares its work arrays across calls. Indexed writes preserve floating-point, dual, and `BigFloat` values (#579, closes #560).
+- `Gibbs` now throws an `ArgumentError` for a `MetropolisHastings` proposal that is continuous on a discrete variable or discrete on a continuous one, or whose number of coordinates differs from the block's. Such a block was accepted and then never moved the variable, as with `RWMH([Normal(0, 1)])` on a Poisson count (#580).
+
+### Improvements
+
+- A `Gibbs` block that mixes finite discrete variables with other parameters can use `AdvancedMH.MetropolisHastings`; it had to be split so the discrete part could be enumerated. `(mh_sampler, n)` in a sampler map takes `n` Metropolis transitions on a block per sweep (#580).
+- `Gibbs` with `AutoMooncake` in `UseGraph` mode prepares each block's gradient once per chain instead of twice per sweep (#580).
+- When `Gibbs` rejects a Metropolis-Hastings proposal, it preserves the last accepted count and its integer type. Previously, converting the count to `Float64` could round values above `2^53` (#580).
+- Auto-marginalized log densities no longer reserve room for a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient (#571).
+- Recovering the marginalized discrete latents of a draw, and each `EnumeratedSampler` step, now sums out the rest of the model once instead of again for every latent. A draw takes milliseconds where it took seconds for the 101 latents of Eye Tracking and up to minutes for the 1929 of Cervix (#573).
+
+## 0.18.3
+
+### Bug Fixes
+
+- `dlogis(μ, τ)` and `ddexp(μ, τ)` now use scale `1 / τ`, and `dpar(a, b)` takes shape `a` then scale `b`, as BUGS defines them. The first two used scale `1 / √τ`, and `dpar` passed its arguments to `Pareto` in the wrong order (#578, closes #575).
+
+## 0.18.2
+
+### Bug Fixes
+
+- Auto-marginalization falls back to `UseGraph()` for multivariate discrete latents such as multinomial counts. Gibbs rejects these variables in blocks that require continuous samplers (#574).
+
+## 0.18.1
+
+### Bug Fixes
+
+- `AutoEnzyme` gives the right gradient in generated mode (#555, closes #549).
+  The evaluation environment that the generated log density writes into goes to AbstractPPL as `scratch`, which needs AbstractPPL 0.15.6.
+- Initial values with missing entries now draw from the prior, and integer initial values of continuous nodes no longer fail during generated evaluation.
+- Generated log density reused values from a previous call when a loop read values written in a later iteration.
+
 ## 0.18.0
 
 ### Highlights
 
-- **`to_marginal` embeds a BUGS model in a Turing model with its discrete parameters summed out** (#540). `to_marginal(source; data)` wraps a BUGS program as a `Distributions.jl` distribution over its continuous parameters, using auto-marginalization for every discrete parameter with finite support. With DynamicPPL loaded, the new `JuliaBUGSDynamicPPLExt` extension lets it stand on the right-hand side of `~`, where the left-hand side receives the constrained continuous parameters, so Turing's NUTS and the other gradient samplers run on those alone. `recover_discrete` draws the summed-out latents back from `p(z | θ, y)` for a given value. Identical calls with the same source and data return the cached distribution.
+- Use OpaqueClosures for world-age-safe model evaluation, including models compiled and evaluated in the same function, late AD loading, and package restoration (#541). Mooncake differentiates the ordinary source functions.
+
+### Breaking Changes
+
+- Cached model specializations can retain earlier helper definitions. After redefining a helper or custom primitive, recompile the model and prepare its gradients again; continued evaluation of the old model is unsupported.
+- Preparing `BUGSModelWithGradient` during package precompilation now throws an `ArgumentError`. Store the base model and prepare gradients after package loading.
+- The serialized representation of `BUGSModelWithGradient` has changed. Recreate gradient wrappers saved by earlier versions rather than loading them directly.
+- In a `@bugs` program, `censored` has the BUGS `C()` meaning instead of that of `Distributions.censored`. An observed value exactly on a censoring bound contributes the density there, as in BUGS, rather than the probability mass `Distributions.censored` puts on the bound. `@model` code, and code outside a model, keep the `censored` their module has.
+
+### Bug Fixes
+
+- A censored BUGS observation with a missing value now carries its censored likelihood. `dweib(r, mu)C(c, )` lowers to `censored(dweib(r, mu), c, nothing)`, which was `Distributions.censored` and put a point mass at `c`. A missing value started there about half the time, which is minus infinity in unconstrained space, so the sampler froze. It also counted as a generated quantity, because nothing observed depends on it, and was left out of the log density altogether. `censored` in a `@bugs` program now keeps the density of the distribution inside the bounds and zero outside, with no mass on the bounds, for continuous and discrete distributions alike, and a censored node always counts toward the log density. Mice's posterior medians now match JAGS.
+- `dmnorm`, `dmt`, and `dwish` symmetrize their matrix argument before factorizing it. A precision matrix computed from parameters, such as the inverse of one under ForwardDiff, can come out a rounding error from symmetric, and was rejected as not Hermitian although it is positive definite. Jaws and the multivariate Orange Trees now sample.
+- A point whose precision or scale matrix is not positive definite has log density `-Inf` instead of raising `PosDefException`, as a point outside the support already did, so a sampler rejects it and moves on. The gradient rejects such a point only where the density is not finite too, so a failure that only differentiation produces is still reported. Birats, whose NUTS step-size search overflowed into such a point, now converges.
 
 ## 0.17.1
 

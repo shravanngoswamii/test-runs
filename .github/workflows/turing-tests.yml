@@ -55,7 +55,7 @@ jobs:
         env:
           GROUP: ${{ matrix.group }}
           JULIA_NUM_THREADS: ${{ matrix.runner.threads }}
-        run: julia --project=turing --color=yes -e 'using Pkg; Pkg.test(; test_args=split(ENV["GROUP"]))'
+        run: julia --project=turing --color=yes -e 'using Pkg; Pkg.test(; test_args=String.(split(ENV["GROUP"])))'
 
   extras:
     if: ${{ inputs.extras }}

@@ -10,6 +10,9 @@ on:
       dynamicppl:
         description: Branch, tag or commit of TuringLang/DynamicPPL.jl
         default: main
+      dynamicppl_repo:
+        description: Repository holding that DynamicPPL.jl checkout
+        default: TuringLang/DynamicPPL.jl
       groups:
         description: Test arguments, as a JSON list
         default: '["mcmc/gibbs.jl", "mcmc/Inference.jl", "ad.jl", "mcmc/particle_mcmc.jl mcmc/gibbs_conditional.jl mcmc/ess.jl mcmc/emcee.jl mcmc/abstractmcmc.jl", "optimisation/Optimisation.jl variational/vi.jl", "--skip mcmc/gibbs mcmc/Inference.jl ad.jl mcmc/particle_mcmc.jl mcmc/ess.jl mcmc/emcee.jl mcmc/abstractmcmc.jl optimisation/Optimisation.jl variational/vi.jl"]'
@@ -41,7 +44,7 @@ jobs:
           path: turing
       - uses: actions/checkout@v7
         with:
-          repository: TuringLang/DynamicPPL.jl
+          repository: ${{ inputs.dynamicppl_repo }}
           ref: ${{ inputs.dynamicppl }}
           path: dynamicppl
       - uses: julia-actions/setup-julia@v3
@@ -82,7 +85,7 @@ jobs:
           path: turing
       - uses: actions/checkout@v7
         with:
-          repository: TuringLang/DynamicPPL.jl
+          repository: ${{ inputs.dynamicppl_repo }}
           ref: ${{ inputs.dynamicppl }}
           path: dynamicppl
       - uses: julia-actions/setup-julia@v3

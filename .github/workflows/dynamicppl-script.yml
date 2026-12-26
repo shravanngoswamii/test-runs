@@ -1,0 +1,53 @@
+name: DynamicPPL script
+run-name: ${{ inputs.script }} on ${{ inputs.refs }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      refs:
+        description: JSON list of owner/repo@ref checkouts of DynamicPPL.jl to compare
+        default: '["TuringLang/DynamicPPL.jl@main"]'
+      script:
+        description: Script in this repository's main branch
+        required: true
+      packages:
+        description: Packages to add, space separated
+        default: ''
+      versions:
+        description: Julia versions, as a JSON list
+        default: '["1"]'
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ matrix.ref }} (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJSON(inputs.refs) }}
+        version: ${{ fromJSON(inputs.versions) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out DynamicPPL
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          git clone -q "https://github.com/${REF%@*}" dynamicppl
+          git -C dynamicppl checkout -q "${REF#*@}"
+          git -C dynamicppl log -1 --oneline
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Set up the environment
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: julia --project=env --color=yes -e 'using Pkg; Pkg.develop(path="dynamicppl"); pkgs = String.(split(ENV["PACKAGES"])); isempty(pkgs) || Pkg.add(pkgs); Pkg.status()'
+      - name: Run the script
+        env:
+          SCRIPT: ${{ inputs.script }}
+        run: julia --project=env --color=yes "$SCRIPT"

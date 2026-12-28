@@ -2,6 +2,8 @@
 using JuliaBUGS, ADTypes, DifferentiationInterface, ForwardDiff, LogDensityProblems, AbstractMCMC, Random
 using AdvancedHMC: HMC
 const M = JuliaBUGS.Model
+using Distributions: MvNormal
+JuliaBUGS.@bugs_primitive MvNormal
 zero_probability = @bugs begin
     x ~ dnorm(0, 1)
     p[1] = -x
@@ -10,11 +12,11 @@ zero_probability = @bugs begin
 end
 asymmetric = @bugs begin
     x ~ dnorm(0, 1)
-    T[1, 1] = 1
-    T[1, 2] = x
-    T[2, 1] = -x
-    T[2, 2] = 1
-    y[1:2] ~ dmnorm(mu[1:2], T[1:2, 1:2])
+    S[1, 1] = 1
+    S[1, 2] = x
+    S[2, 1] = -x
+    S[2, 2] = 1
+    y[1:2] ~ MvNormal(mu[1:2], S[1:2, 1:2])
 end
 for (name, def, data) in (("zero_probability", zero_probability, (; y=2)), ("asymmetric", asymmetric, (; y=[1.0, 2.0], mu=[0.0, 0.0])))
     m = compile(def, data, (; x=0.0)); x = M.getparams(m)

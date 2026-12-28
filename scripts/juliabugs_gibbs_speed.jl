@@ -1,6 +1,5 @@
 # Does keeping the given variables in `initialize!` slow Gibbs down? One block per parameter is the worst case.
 using JuliaBUGS, AbstractMCMC, AdvancedMH, Logging, OrderedCollections, Random, Statistics
-using JuliaBUGS: RWMH
 global_logger(NullLogger())
 
 function setup(name)

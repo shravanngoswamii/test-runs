@@ -89,7 +89,7 @@ Call `draw_initial_params` until the log density and its gradient are finite.
 Throw an `ArgumentError` after 1000 draws, or when every value is given and the start is not finite.
 """
 function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
-    previous, logp = nothing, -Inf
+    previous, only_gradient_failed = nothing, false
     for _ in 1:1000
         params = try
             draw_initial_params(rng, model.base_model)
@@ -100,11 +100,19 @@ function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradie
         end
         # Nothing was drawn, so another attempt would give the same start.
         params == previous && break
-        logp, gradient = LogDensityProblems.logdensity_and_gradient(model, params)
-        isfinite(logp) && all(isfinite, gradient) && return params
         previous = params
+        try
+            logp, gradient = LogDensityProblems.logdensity_and_gradient(model, params)
+            isfinite(logp) && all(isfinite, gradient) && return params
+        catch e
+            is_impossible_point(e) || rethrow()
+        end
+        # Differentiating can also make the log density itself fail, so evaluate it alone.
+        only_gradient_failed |= isfinite(
+            LogDensityProblems.logdensity(model.base_model, params)
+        )
     end
-    advice = if isfinite(logp)
+    advice = if only_gradient_failed
         "The log density was finite but its gradient was not, so try another `adtype`."
     else
         "Give other initial values to `compile` or `initialize!`, or pass `initial_params` to `sample`."

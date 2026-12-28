@@ -60,7 +60,7 @@
 
     @testset "sample starts from the given values" begin
         # The step size is too small to leave the start.
-        function sample_starts(model)
+        function sample_starts(model; adtype=AutoReverseDiff(; compile=false))
             starts = Vector{Float64}[]
             function callback(rng, model, sampler, transition, state, iteration; kwargs...)
                 return iteration == 1 && push!(starts, sort(transition.z.θ))
@@ -72,7 +72,7 @@
                 MCMCSerial(),
                 3,
                 3;
-                adtype=AutoReverseDiff(; compile=false),
+                adtype,
                 callback,
                 n_adapts=0,
                 progress=false,
@@ -108,8 +108,30 @@
             a ~ dunif(0, 1)
             y ~ dunif(0, a)
         end
-        @test_throws "finite log density" sample_starts(
+        @test_throws "Give other initial values" sample_starts(
             compile(bounded, (; y=0.5), (; a=0.3))
+        )
+
+        # ForwardDiff rejects a probability of zero with a negative derivative.
+        categorical = @bugs begin
+            x ~ dnorm(0, 1)
+            p[1] = -x
+            p[2] = 1 + x
+            y ~ dcat(p[1:2])
+        end
+        @test_throws "try another `adtype`" sample_starts(
+            compile(categorical, (; y=2), (; x=0.0)); adtype=AutoForwardDiff()
+        )
+
+        # ForwardDiff throws a `PosDefException` where the log density is finite.
+        covariance = @bugs begin
+            Omega[1:2, 1:2] ~ dwish(R[1:2, 1:2], 2)
+            Sigma[1:2, 1:2] = inverse(Omega[1:2, 1:2])
+            y[1:2] ~ dmnorm(mu[1:2], Sigma[1:2, 1:2])
+        end
+        data = (; R=[1.0 0.0; 0.0 1.0], mu=[0.0, 0.0], y=[1.0, 2.0])
+        @test_throws "try another `adtype`" sample_starts(
+            compile(covariance, data); adtype=AutoForwardDiff()
         )
     end
 

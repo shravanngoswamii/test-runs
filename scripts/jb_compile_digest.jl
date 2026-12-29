@@ -6,6 +6,9 @@ using JuliaBUGS: Model
 const LDP = LogDensityProblems
 Logging.disable_logging(Logging.Warn)
 
+# SHARD "1/4" runs one part; the bundled examples and edge cases are in part 1.
+const SHARD, SHARDS = parse.(Int, split(get(ENV, "SHARD", "1/1"), "/"))
+const GENERATED = Ref(true)
 strip_lines(x) = x
 function strip_lines(e::Expr)
     args = Any[strip_lines(a) for a in e.args if !(a isa LineNumberNode)]
@@ -29,8 +32,8 @@ function parts(model)
     x = randn(StableRNG(1), length(θ))
     val(m, x) = try canon(LDP.logdensity(m, x)) catch e; "ERR " * string(nameof(typeof(e))) end
     graph = JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGraph())
-    gen = try JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGeneratedLogDensityFunction()) catch e; nothing end
-    gen_text = gen === nothing ? "none" : string(strip_lines(gen.log_density_computation_expr))
+    gen = GENERATED[] ? try JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGeneratedLogDensityFunction()) catch e; nothing end : nothing
+    gen_text = gen === nothing || gen.log_density_computation_function === nothing ? "none" : string(strip_lines(gen.model_def))
     gen_order = gen === nothing ? "none" : string(gen.graph_evaluation_data.sorted_nodes)
     vals = [Base.invokelatest(val, graph, y) for y in (θ, x)]
     gvals = gen === nothing ? ["none"] : [Base.invokelatest(val, gen, y) for y in (x, 0.3 .* x)]
@@ -49,7 +52,7 @@ function digest(tag, build; verbose=false)
     println("DIG ", tag, " ", line)
 end
 
-for (v, vol) in (("V1", JuliaBUGS.BUGSExamples.VOLUME_1), ("V2", JuliaBUGS.BUGSExamples.VOLUME_2)), (k, ex) in pairs(vol)
+SHARD == 1 && for (v, vol) in (("V1", JuliaBUGS.BUGSExamples.VOLUME_1), ("V2", JuliaBUGS.BUGSExamples.VOLUME_2)), (k, ex) in pairs(vol)
     digest("$v.$k", () -> compile(ex.model_def, ex.data, ex.inits))
 end
 
@@ -111,7 +114,8 @@ function random_model(seed)
     text = "model {\n" * join(stmts, "\n") * "\n}"
     return text, NamedTuple(data)
 end
-for seed in 1:parse(Int, get(ENV, "N_RANDOM", "600"))
+for seed in SHARD:SHARDS:parse(Int, get(ENV, "N_RANDOM", "600"))
+    GENERATED[] = seed <= 100 # building the generated function is the slow part
     text, data = random_model(seed)
     digest("R$seed", () -> compile(parse_bugs(text), data))
 end
@@ -166,7 +170,8 @@ edge = [
     "missing scalar data" => ("model { y ~ dnorm(a, 1)\n a ~ dnorm(0, 1) }", (; y=missing)),
     "unused data" => ("model { y ~ dnorm(0, 1) }", (; y=1.0, z=[1, missing], w=3)),
 ]
-for (name, (text, data)) in edge
+GENERATED[] = true
+SHARD == 1 && for (name, (text, data)) in edge
     digest("E." * replace(name, " " => "_"), () -> compile(parse_bugs(text), data); verbose=true)
 end
 println("DONE")

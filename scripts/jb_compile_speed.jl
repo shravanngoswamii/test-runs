@@ -3,11 +3,18 @@ using JuliaBUGS, LogDensityProblems, ADTypes, Mooncake, ReverseDiff, Differentia
 Logging.disable_logging(Logging.Warn)
 V1, V2 = JuliaBUGS.BUGSExamples.VOLUME_1, JuliaBUGS.BUGSExamples.VOLUME_2
 med(v) = sort(v)[(length(v) + 1) ÷ 2]
+function repeat_call(f, θ, n)
+    for _ in 1:n
+        f(θ)
+    end
+end
 function rate(f, θ)
     f(θ)
     n = 1
-    while (@elapsed for _ in 1:n; f(θ) end) < 0.05; n *= 2 end
-    med([(@elapsed for _ in 1:n; f(θ) end) / n for _ in 1:7])
+    while (@elapsed repeat_call(f, θ, n)) < 0.05
+        n *= 2
+    end
+    return med([(@elapsed repeat_call(f, θ, n)) / n for _ in 1:7])
 end
 us(t) = string(round(1e6 * t; sigdigits=4), " us")
 for (k, ex) in ((:rats, V1.rats), (:pumps, V1.pumps), (:seeds, V1.seeds), (:epil, V1.epil), (:lsat, V1.lsat), (:birats, V2.birats), (:hearts, V2.hearts), (:eyes, V2.eyes), (:schools, V2.schools))

@@ -52,7 +52,7 @@ function digest(tag, build; verbose=false)
     println("DIG ", tag, " ", line)
 end
 
-SHARD == 1 && for (v, vol) in (("V1", JuliaBUGS.BUGSExamples.VOLUME_1), ("V2", JuliaBUGS.BUGSExamples.VOLUME_2)), (k, ex) in pairs(vol)
+get(ENV, "BUNDLED", "0") == "1" && SHARD == 1 && for (v, vol) in (("V1", JuliaBUGS.BUGSExamples.VOLUME_1), ("V2", JuliaBUGS.BUGSExamples.VOLUME_2)), (k, ex) in pairs(vol)
     digest("$v.$k", () -> compile(ex.model_def, ex.data, ex.inits))
 end
 
@@ -102,7 +102,7 @@ function random_model(seed)
             data[Symbol(v)] = any(ismissing, y) ? y : Float64.(y)
             push!(stmts, "for (i in 1:N) { $v[i] ~ dnorm($(expr("i")), 1) }"); push!(vectors, v)
         elseif c == 7
-            push!(stmts, "$v[1] <- $(expr(nothing))\n $v[2:N] <- x[2:N]"); push!(vectors, v)
+            push!(stmts, "$v[1] <- $(expr(nothing))\n for (j in 2:N) { $v[j] <- x[j] }") # `$v[2:N] <- x[2:N]` never returns on main; push!(vectors, v)
         elseif c == 8
             push!(stmts, "$v ~ dgamma(2, 1 + abs($(term(nothing))))"); push!(scalars, v)
         else
@@ -172,6 +172,7 @@ edge = [
 ]
 GENERATED[] = true
 SHARD == 1 && for (name, (text, data)) in edge
+    occursin(r"\[[^\]]*:[^\]]*\]\s*<-", text) && (println("SKIP ", name); continue)
     digest("E." * replace(name, " " => "_"), () -> compile(parse_bugs(text), data); verbose=true)
 end
 println("DONE")

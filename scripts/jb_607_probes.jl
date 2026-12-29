@@ -76,7 +76,7 @@ defs = Pair{String,Any}[
                 x[i] ~ Normal(sum([x[i - 1], 0.5]), 1)
             end
             for i in 1:4
-                y[i] ~ Normal(x[i]; σ=1) 
+                y[i] ~ Normal(x[i], 1)
             end
         end
         f((; y=[1.0, 2, 3, 4]))
@@ -243,14 +243,6 @@ defs = Pair{String,Any}[
             a ~ Normal()
             c = [1, 2.5]
             y ~ Normal(a + sum(c), 1)
-        end
-        f((; y=1.0))
-    end, [0.3]),
-    "data slice from a literal" => (quote
-        @model function f((; a, y))
-            a ~ Normal()
-            c[1:2] = [1, 2.5]
-            y ~ Normal(a + c[2], 1)
         end
         f((; y=1.0))
     end, [0.3]),

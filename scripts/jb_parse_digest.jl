@@ -67,7 +67,15 @@ for (s, args) in [("x <- 1", (true, true)), ("x <- 1 }", (true, true)), ("x <- 1
     ("# top\nmodel { x <- 1 }", ()), ("model { x <- 1 } # end", ()), ("model{x<-1}", ()), ("Model { x <- 1 }", ()), ("model { x <- 1", ()), ("var x[3]; model { x[1] <- 1 }", ()), ("data { y <- 1 } model { x <- y }", ()), ("model { x <- 1 }\nlist(a = 1)", ()), ("", ()), ("model {}", ()), ("model { # c\n }", ()), ("x <- 1\r\ny <- 2\r\n", (true, true)), ("model {\r\n x <- 1\r\n y <- x\r\n}", ())]
     println("DIG T ", repr(s), " ", args, " => ", one_line(parse_it(s, args...)))
 end
-t = [(@elapsed for (_, p) in programs; try JuliaBUGS.Parser._bugs_string_input(p) catch end end) for _ in 1:10]
-println("TIME all ", length(programs), " programs, median of the last nine: ", round(1000 * sort(t[2:end])[5]; digits=1), " ms, first ", round(1000 * t[1]; digits=0), " ms, allocated ",
-    round((@allocated for (_, p) in programs; try JuliaBUGS.Parser._bugs_string_input(p) catch end end) / 2^20; digits=1), " MiB")
+function parse_all(programs)
+    for (_, p) in programs
+        try
+            JuliaBUGS.Parser._bugs_string_input(p)
+        catch
+        end
+    end
+end
+t = [(@elapsed parse_all(programs)) for _ in 1:10]
+println("TIME all ", length(programs), " programs, median of the last nine: ", round(1000 * sort(t[2:end])[5]; digits=1), " ms, first ", round(1000 * t[1]; digits=0),
+    " ms, allocated ", round((@allocated parse_all(programs)) / 2^20; digits=1), " MiB")
 println("DONE")

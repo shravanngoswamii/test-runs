@@ -1,0 +1,42 @@
+name: JuliaBUGS Volume 2 fits
+run-name: Volume 2 fits on ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch of this repository holding the JuliaBUGS.jl checkout
+        required: true
+      examples:
+        description: Example keys, as a JSON list
+        required: true
+
+jobs:
+  fit:
+    name: ${{ matrix.example }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJSON(inputs.examples) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          path: jb
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - name: Set up the environment
+        run: |
+          julia --project=env -e '
+            using Pkg
+            Pkg.develop(path="jb/JuliaBUGS")
+            Pkg.add(["AbstractMCMC", "AdvancedHMC", "ADTypes", "Mooncake", "FlexiChains", "MCMCChains"])
+            Pkg.status()'
+      - name: Fit
+        env:
+          EXAMPLE: ${{ matrix.example }}
+        run: julia --project=env scripts/juliabugs_volume2_fits.jl

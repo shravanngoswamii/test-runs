@@ -1,0 +1,75 @@
+name: Bijectors bounded transforms
+
+on:
+  push:
+    branches:
+      - 'bijectors/keep-truncate-in-bounds*'
+
+permissions:
+  contents: read
+
+env:
+  JULIA_NUM_PRECOMPILE_TASKS: '2'
+
+jobs:
+  suite:
+    name: ${{ matrix.group }} / Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['min', '1']
+        group: ['Classic', 'Vector', 'VectorProduct']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        env:
+          GROUP: ${{ matrix.group }}
+
+  ad:
+    name: ${{ matrix.backend }} / Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: ['reversediff', 'mooncake', 'enzyme']
+        version: ['min', '1']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - working-directory: test/integration_tests/${{ matrix.backend }}
+        run: |
+          julia --project=. --color=yes -e 'using Pkg; Pkg.develop(PackageSpec(path="../../..")); Pkg.instantiate()'
+          julia --project=. --color=yes main.jl
+
+  sampling:
+    name: NUTS over 100 seeds / ${{ matrix.bijectors }} Bijectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        bijectors: ['released', 'patched']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - run: |
+          julia --project=env --color=yes -e '
+            using Pkg
+            Pkg.add(["Turing", "DynamicPPL", "Distributions", "ForwardDiff", "LogExpFunctions", "StableRNGs"])
+            "${{ matrix.bijectors }}" == "patched" && Pkg.develop(path=pwd())
+            Pkg.status(; mode=Pkg.PKGMODE_MANIFEST)'
+          julia --project=env --color=yes scripts/bounded_models.jl

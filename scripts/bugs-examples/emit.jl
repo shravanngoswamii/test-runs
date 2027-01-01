@@ -235,6 +235,10 @@ function write_example(dir, vol, key, ex, p)
     isempty(p.inits) || (sampler["initial_params"] = p.inits)
     haskey(ADAPT_DELTA, key) && (sampler["adapt_delta"] = ADAPT_DELTA[key])
     key in UNTHINNED && delete!(sampler, "thin")
+    if key == :eye_tracking
+        sampler["thin"] = 5
+        sampler["parallel"] = "threads"
+    end
     if key in SHAPES
         sampler["algorithm"] = "Slice"
         sampler["slice_width"] = 2
